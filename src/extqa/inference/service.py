@@ -47,7 +47,9 @@ class AnswerResult:
     prediction: Prediction
 
 
-def extract_source_snippet(context: str, start: int, end: int, max_chars: int = 600) -> tuple[str, int, int]:
+def extract_source_snippet(
+    context: str, start: int, end: int, max_chars: int = 600
+) -> tuple[str, int, int]:
     """Sentence-level evidence around the span ``[start, end)``.
 
     Returns ``(snippet, answer_start_in_snippet, answer_end_in_snippet)``.
@@ -73,7 +75,9 @@ class QAService:
         self.forward_batch_size = forward_batch_size
         self._pipelines: dict[tuple, LongDocQAPipeline] = {}
 
-    def _pipeline(self, strategy: str, max_length: int, stride: int, top_k: int) -> LongDocQAPipeline:
+    def _pipeline(
+        self, strategy: str, max_length: int, stride: int, top_k: int
+    ) -> LongDocQAPipeline:
         if strategy not in STRATEGIES:
             raise ValueError(f"Unknown strategy {strategy!r}; choose from {sorted(STRATEGIES)}")
         key = (strategy, max_length, stride, top_k)
@@ -83,7 +87,14 @@ class QAService:
             self._pipelines[key] = LongDocQAPipeline(
                 self.bundle.model,
                 self.bundle.encoder,
-                StrategyConfig(name=strategy, kind=kind, max_length=max_length, stride=stride, top_k=top_k, retriever=retriever),
+                StrategyConfig(
+                    name=strategy,
+                    kind=kind,
+                    max_length=max_length,
+                    stride=stride,
+                    top_k=top_k,
+                    retriever=retriever,
+                ),
                 DecodingConfig(max_answer_length=meta.max_answer_length, n_best=meta.n_best),
                 self.bundle.device,
                 autocast_dtype=self.bundle.autocast_dtype,
@@ -114,7 +125,9 @@ class QAService:
         """
         meta = self.bundle.meta
         if max_length is None:
-            max_length = self.bundle.model.max_sequence_length if strategy == "full" else meta.max_length
+            max_length = (
+                self.bundle.model.max_sequence_length if strategy == "full" else meta.max_length
+            )
         stride = meta.stride if stride is None else stride
         max_length = min(max_length, self.bundle.model.max_sequence_length)
 
@@ -126,7 +139,9 @@ class QAService:
 
         snippet, snippet_start, snippet_end = ("", 0, 0)
         if prediction.best_text:
-            snippet, snippet_start, snippet_end = extract_source_snippet(context, prediction.char_start, prediction.char_end)
+            snippet, snippet_start, snippet_end = extract_source_snippet(
+                context, prediction.char_start, prediction.char_end
+            )
 
         return AnswerResult(
             text=text,

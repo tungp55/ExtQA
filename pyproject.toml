@@ -42,3 +42,11 @@ addopts = "-m 'not network' -q"
 markers = [
     "network: downloads real tokenizers from the Hugging Face Hub (opt-in)",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "B"]
+ignore = ["B904", "B905", "E501"]

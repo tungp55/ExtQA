@@ -11,7 +11,15 @@ import re
 from pathlib import Path
 
 import pytest
-from tokenizers import Tokenizer, decoders, models, normalizers, pre_tokenizers, processors, trainers
+from tokenizers import (
+    Tokenizer,
+    decoders,
+    models,
+    normalizers,
+    pre_tokenizers,
+    processors,
+    trainers,
+)
 from transformers import BertConfig, PreTrainedTokenizerFast, RobertaConfig
 
 from extqa.data.datasets import Answer, QAExample
@@ -149,7 +157,9 @@ def phobert_tokenizer(tmp_path_factory):
 
 @pytest.fixture()
 def phobert_encoder(phobert_tokenizer) -> PhobertWindowEncoder:
-    return PhobertWindowEncoder(phobert_tokenizer, WhitespaceSegmenter(), name="tiny-phobert", max_question_tokens=24)
+    return PhobertWindowEncoder(
+        phobert_tokenizer, WhitespaceSegmenter(), name="tiny-phobert", max_question_tokens=24
+    )
 
 
 @pytest.fixture(scope="session")
@@ -223,11 +233,21 @@ def short_examples() -> list[QAExample]:
     """A handful of short answerable examples built from the corpus."""
     return [
         make_example("a1", CORPUS[0], "Thủ đô của Việt Nam ở đâu?", "Hà Nội", title="hanoi"),
-        make_example("a2", CORPUS[1], "Thành phố nào lớn nhất Việt Nam?", "Thành phố Hồ Chí Minh", title="hcm"),
+        make_example(
+            "a2",
+            CORPUS[1],
+            "Thành phố nào lớn nhất Việt Nam?",
+            "Thành phố Hồ Chí Minh",
+            title="hcm",
+        ),
         make_example("a3", CORPUS[3], "Khi nào ông đọc bản tuyên ngôn?", "1945", title="hcm"),
-        make_example("a4", CORPUS[8], "Ai là người đã viết truyện Kiều?", "Nguyễn Du", title="nguyendu"),
+        make_example(
+            "a4", CORPUS[8], "Ai là người đã viết truyện Kiều?", "Nguyễn Du", title="nguyendu"
+        ),
         make_example("a5", CORPUS[9], "Cà phê được trồng ở đâu?", "Tây Nguyên", title="caphe"),
-        make_example("a6", CORPUS[5], "Vịnh nào được UNESCO công nhận?", "Vịnh Hạ Long", title="halong"),
+        make_example(
+            "a6", CORPUS[5], "Vịnh nào được UNESCO công nhận?", "Vịnh Hạ Long", title="halong"
+        ),
     ]
 
 

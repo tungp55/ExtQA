@@ -20,7 +20,7 @@ MODELS = [
 
 CONTEXT = (
     "Thủ đô Hà Nội của Việt Nam nằm bên bờ sông Hồng. Thành phố Hồ Chí Minh là thành phố đông dân nhất. "
-    "Vịnh Hạ Long được UNESCO công nhận là di sản thiên nhiên thế giới vào năm 1994, \"một kỳ quan\" của thế giới."
+    'Vịnh Hạ Long được UNESCO công nhận là di sản thiên nhiên thế giới vào năm 1994, "một kỳ quan" của thế giới.'
 )
 ANSWERS = ["Hà Nội", "Thành phố Hồ Chí Minh", "1994", "UNESCO", "sông Hồng"]
 
@@ -35,7 +35,9 @@ def make_encoder(name):
 def test_answer_labels_round_trip(name):
     encoder = make_encoder(name)
     builder = QAFeatureBuilder(encoder, max_length=128, stride=32)
-    examples = [make_example(f"e{i}", CONTEXT, "Hỏi gì đó?", answer) for i, answer in enumerate(ANSWERS)]
+    examples = [
+        make_example(f"e{i}", CONTEXT, "Hỏi gì đó?", answer) for i, answer in enumerate(ANSWERS)
+    ]
 
     for feature, example in zip(builder.build_train_features(examples), examples):
         assert feature.has_answer, (name, example.answers[0].text)
@@ -55,3 +57,22 @@ def test_long_document_windows(name):
     windows = encoder.encode_windows("Thủ đô là gì?", document, 128, 32)
     assert len(windows) > 3 and all(len(w) <= 128 for w in windows)
     assert windows[-1].char_span[1] >= len(document.rstrip()) - 2
+
+
+def test_hub_loading_path_with_a_tiny_random_model():
+    """`from_pretrained_encoder` + `build_window_encoder` + pipeline, using a tiny model from the Hub."""
+    import torch
+
+    from extqa.config import DecodingConfig, StrategyConfig
+    from extqa.inference.pipeline import LongDocQAPipeline
+    from extqa.models.span_qa import SpanQAModel
+
+    name = "hf-internal-testing/tiny-random-BertModel"
+    encoder = build_window_encoder(TokenizerConfig(name=name))
+    model = SpanQAModel.from_pretrained_encoder(name).eval()
+    assert not hasattr(model.encoder, "pooler") or model.encoder.pooler is None  # pooler dropped
+
+    strategy = StrategyConfig(kind="sliding_window", max_length=64, stride=16)
+    pipeline = LongDocQAPipeline(model, encoder, strategy, DecodingConfig(), torch.device("cpu"))
+    prediction = pipeline.answer("Thủ đô là gì?", " ".join(CORPUS * 2))
+    assert prediction.n_windows_read >= 1

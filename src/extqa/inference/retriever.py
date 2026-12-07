@@ -37,7 +37,9 @@ def tokenize_for_retrieval(text: str, use_bigrams: bool = True) -> list[str]:
 class BM25Index:
     """Okapi BM25 over a fixed list of tokenised documents (inverted index)."""
 
-    def __init__(self, documents: Sequence[Sequence[str]], k1: float = 1.5, b: float = 0.75) -> None:
+    def __init__(
+        self, documents: Sequence[Sequence[str]], k1: float = 1.5, b: float = 0.75
+    ) -> None:
         self.k1 = k1
         self.b = b
         self.num_documents = len(documents)
@@ -61,7 +63,9 @@ class BM25Index:
             self._frequencies[term] = np.asarray(freqs, dtype=np.float64)
             document_frequency = len(entries)
             # "+1" inside the log keeps idf >= 0 even for terms present in every document.
-            self._idf[term] = math.log(1.0 + (self.num_documents - document_frequency + 0.5) / (document_frequency + 0.5))
+            self._idf[term] = math.log(
+                1.0 + (self.num_documents - document_frequency + 0.5) / (document_frequency + 0.5)
+            )
 
     def scores(self, query_terms: Sequence[str]) -> np.ndarray:
         """BM25 score of every document for the given (tokenised) query."""
@@ -142,7 +146,11 @@ class DenseRetriever(Retriever):
         for begin in range(0, len(texts), self.batch_size):
             batch = list(texts[begin : begin + self.batch_size])
             encoded = self.tokenizer(
-                batch, padding=True, truncation=True, max_length=self.max_length, return_tensors="pt"
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+                return_tensors="pt",
             ).to(self.device)
             with torch.inference_mode():
                 hidden = self.model(**encoded).last_hidden_state
@@ -164,7 +172,9 @@ def build_retriever(kind: str, dense_model: str | None = None, device: str = "au
         return BM25Retriever()
     if kind == "dense":
         if not dense_model:
-            raise ValueError("retriever 'dense' needs strategy.dense_model (e.g. intfloat/multilingual-e5-small)")
+            raise ValueError(
+                "retriever 'dense' needs strategy.dense_model (e.g. intfloat/multilingual-e5-small)"
+            )
         is_e5 = "e5" in dense_model.lower()
         return DenseRetriever(
             dense_model,

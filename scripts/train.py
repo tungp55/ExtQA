@@ -41,12 +41,24 @@ from extqa.utils.runtime import resolve_precision, select_device, set_seed
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", type=Path, help="YAML config (not needed with --resume)")
-    parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
-                        help="override a config value, e.g. training.epochs=1 (repeatable)")
-    parser.add_argument("--output-root", help="where run folders are created (default: $EXTQA_RUNS_ROOT or config)")
-    parser.add_argument("--data-root", help="dataset folder (default: $EXTQA_DATA_ROOT or /content/work/data)")
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a config value, e.g. training.epochs=1 (repeatable)",
+    )
+    parser.add_argument(
+        "--output-root", help="where run folders are created (default: $EXTQA_RUNS_ROOT or config)"
+    )
+    parser.add_argument(
+        "--data-root", help="dataset folder (default: $EXTQA_DATA_ROOT or /content/work/data)"
+    )
     parser.add_argument("--resume", type=Path, help="existing run folder to continue")
     parser.add_argument("--device", default="auto")
     return parser.parse_args()
@@ -67,7 +79,9 @@ def main() -> int:
 
     output_root = resolve_output_root(args.output_root, config.run.output_root)
     data_root = resolve_data_root(args.data_root or config.data.root)
-    run_logger = RunLogger(output_root, config.run.name, config=config, kind="train", resume_dir=args.resume)
+    run_logger = RunLogger(
+        output_root, config.run.name, config=config, kind="train", resume_dir=args.resume
+    )
     run_logger.info("Data root: %s", data_root)
 
     try:
@@ -84,7 +98,13 @@ def main() -> int:
     return 0
 
 
-def run(config: ExperimentConfig, run_logger: RunLogger, data_root: Path, device_spec: str, resuming: bool) -> dict:
+def run(
+    config: ExperimentConfig,
+    run_logger: RunLogger,
+    data_root: Path,
+    device_spec: str,
+    resuming: bool,
+) -> dict:
     set_seed(config.run.seed)
     device = select_device(device_spec)
     autocast_dtype, _ = resolve_precision(config.training.precision, device)
@@ -131,20 +151,35 @@ def run(config: ExperimentConfig, run_logger: RunLogger, data_root: Path, device
     def save_best(best_model: SpanQAModel, metrics: dict) -> None:
         meta.metrics = metrics
         meta.null_threshold = metrics.get("threshold")
-        save_bundle(best_model, encoder, meta, checkpoints.best_dir)  # fp32 copy, used for the final test
+        save_bundle(
+            best_model, encoder, meta, checkpoints.best_dir
+        )  # fp32 copy, used for the final test
 
     evaluator = None
     if dev_examples:
         evaluator = DevEvaluator(
-            dev_examples, encoder, config.features, config.decoding, device, autocast_dtype,
+            dev_examples,
+            encoder,
+            config.features,
+            config.decoding,
+            device,
+            autocast_dtype,
             use_no_answer=config.use_no_answer,
             batch_size=config.training.eval_batch_size,
             global_attention_on_question=config.model.global_attention_on_question,
         )
 
     trainer = QATrainer(
-        model, dataset, collator, config.training, run_logger, checkpoints, device,
-        seed=config.run.seed, evaluator=evaluator, on_new_best=save_best,
+        model,
+        dataset,
+        collator,
+        config.training,
+        run_logger,
+        checkpoints,
+        device,
+        seed=config.run.seed,
+        evaluator=evaluator,
+        on_new_best=save_best,
     )
     if resuming:
         trainer.resume_if_possible()
@@ -172,21 +207,36 @@ def evaluate_best_on_test(config, run_logger, checkpoints, data_root, device, su
     best = load_bundle(checkpoints.best_dir, device=str(device), half_on_gpu=False)
     autocast_dtype, _ = resolve_precision(config.training.precision, device)
     strategy = StrategyConfig(
-        name="sliding_window", kind="sliding_window",
-        max_length=config.features.max_length, stride=config.features.stride,
+        name="sliding_window",
+        kind="sliding_window",
+        max_length=config.features.max_length,
+        stride=config.features.stride,
     )
-    evaluator = QAEvaluator(EvalOptions(examples_per_batch=config.training.eval_batch_size), seed=config.run.seed)
+    evaluator = QAEvaluator(
+        EvalOptions(examples_per_batch=config.training.eval_batch_size), seed=config.run.seed
+    )
 
     results = {}
     for source in config.data.test:
         examples = load_many([source], data_root)
         pipeline = LongDocQAPipeline(
-            best.model, best.encoder, strategy, config.decoding, best.device,
-            autocast_dtype=autocast_dtype, forward_batch_size=config.training.eval_batch_size,
+            best.model,
+            best.encoder,
+            strategy,
+            config.decoding,
+            best.device,
+            autocast_dtype=autocast_dtype,
+            forward_batch_size=config.training.eval_batch_size,
             global_attention_on_question=config.model.global_attention_on_question,
         )
-        result = evaluator.evaluate(pipeline, examples, source.display_name, best.meta.null_threshold)
-        run_logger.log_eval(f"test/{source.display_name}", summary["global_step"], {**result.metrics, **result.retrieval})
+        result = evaluator.evaluate(
+            pipeline, examples, source.display_name, best.meta.null_threshold
+        )
+        run_logger.log_eval(
+            f"test/{source.display_name}",
+            summary["global_step"],
+            {**result.metrics, **result.retrieval},
+        )
         results[source.display_name] = result.to_dict()
     run_logger.write_json("test_metrics.json", results)
 

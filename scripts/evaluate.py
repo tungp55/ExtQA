@@ -25,7 +25,11 @@ from extqa.data.datasets import load_examples
 from extqa.evaluation.bootstrap import paired_bootstrap_diff
 from extqa.evaluation.error_analysis import analyze_errors
 from extqa.evaluation.evaluator import EvalResult, QAEvaluator
-from extqa.evaluation.reporting import breakdown_table_markdown, plot_tradeoff, results_table_markdown
+from extqa.evaluation.reporting import (
+    breakdown_table_markdown,
+    plot_tradeoff,
+    results_table_markdown,
+)
 from extqa.inference.bundle import load_bundle
 from extqa.inference.pipeline import LongDocQAPipeline
 from extqa.inference.retriever import Retriever, build_retriever
@@ -33,14 +37,20 @@ from extqa.training.run_logger import RunLogger
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--ckpt", type=Path, required=True, help="bundle folder (checkpoints/best or export/)")
+    parser.add_argument(
+        "--ckpt", type=Path, required=True, help="bundle folder (checkpoints/best or export/)"
+    )
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--output-root")
     parser.add_argument("--data-root")
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--fp32", action="store_true", help="keep fp32 weights on GPU (default: fp16 on GPU)")
+    parser.add_argument(
+        "--fp32", action="store_true", help="keep fp32 weights on GPU (default: fp16 on GPU)"
+    )
     return parser.parse_args()
 
 
@@ -54,7 +64,9 @@ def main() -> int:
     output_root = resolve_output_root(args.output_root, config.run.output_root)
     data_root = resolve_data_root(args.data_root or config.data.root)
 
-    run_logger = RunLogger(output_root, config.run.name, config=config, kind="eval", use_tensorboard=False)
+    run_logger = RunLogger(
+        output_root, config.run.name, config=config, kind="eval", use_tensorboard=False
+    )
     run_logger.info("Checkpoint: %s | data root: %s", args.ckpt, data_root)
     try:
         run(config, args, run_logger, data_root)
@@ -66,12 +78,18 @@ def main() -> int:
     return 0
 
 
-def run(config: EvalConfig, args: argparse.Namespace, run_logger: RunLogger, data_root: Path) -> None:
+def run(
+    config: EvalConfig, args: argparse.Namespace, run_logger: RunLogger, data_root: Path
+) -> None:
     bundle = load_bundle(args.ckpt, device=args.device, half_on_gpu=not args.fp32)
     meta = bundle.meta
     run_logger.info(
         "Loaded %s | device %s | max positions %d | trained with no-answer: %s | stored threshold: %s",
-        meta.base_model, bundle.device, bundle.model.max_sequence_length, meta.use_no_answer, meta.null_threshold,
+        meta.base_model,
+        bundle.device,
+        bundle.model.max_sequence_length,
+        meta.use_no_answer,
+        meta.null_threshold,
     )
 
     options = config.options
@@ -91,13 +109,20 @@ def run(config: EvalConfig, args: argparse.Namespace, run_logger: RunLogger, dat
             if strategy.kind == "retrieve":
                 key = (strategy.retriever, strategy.dense_model)
                 if key not in retrievers:
-                    retrievers[key] = build_retriever(strategy.retriever, strategy.dense_model, str(bundle.device))
+                    retrievers[key] = build_retriever(
+                        strategy.retriever, strategy.dense_model, str(bundle.device)
+                    )
                 retriever = retrievers[key]
 
             try:
                 pipeline = LongDocQAPipeline(
-                    bundle.model, bundle.encoder, strategy, config.decoding, bundle.device,
-                    retriever=retriever, autocast_dtype=bundle.autocast_dtype,
+                    bundle.model,
+                    bundle.encoder,
+                    strategy,
+                    config.decoding,
+                    bundle.device,
+                    retriever=retriever,
+                    autocast_dtype=bundle.autocast_dtype,
                     forward_batch_size=options.forward_batch_size,
                     global_attention_on_question=meta.global_attention_on_question,
                 )
@@ -107,7 +132,13 @@ def run(config: EvalConfig, args: argparse.Namespace, run_logger: RunLogger, dat
 
             if strategy.name not in thresholds:
                 thresholds[strategy.name] = resolve_threshold(
-                    options.null_threshold, meta.null_threshold, evaluator, pipeline, config, data_root, run_logger
+                    options.null_threshold,
+                    meta.null_threshold,
+                    evaluator,
+                    pipeline,
+                    config,
+                    data_root,
+                    run_logger,
                 )
             threshold = thresholds[strategy.name]
             result = evaluator.evaluate(pipeline, examples, dataset_name, threshold)
@@ -116,7 +147,9 @@ def run(config: EvalConfig, args: argparse.Namespace, run_logger: RunLogger, dat
             dataset_results[strategy.name] = result
             results.append(result)
 
-        compare_with_baseline(run_logger, config, dataset_results, examples_titles=[e.title for e in examples])
+        compare_with_baseline(
+            run_logger, config, dataset_results, examples_titles=[e.title for e in examples]
+        )
 
     write_summary(run_logger, results)
 
@@ -133,16 +166,29 @@ def resolve_threshold(setting, stored, evaluator, pipeline, config, data_root, r
             dev_examples.extend(load_examples(source, data_root))
         if not dev_examples:
             raise ValueError("null_threshold: tune needs data.dev in the config")
-        predictions = pipeline.predict(dev_examples, examples_per_batch=evaluator.options.examples_per_batch)
+        predictions = pipeline.predict(
+            dev_examples, examples_per_batch=evaluator.options.examples_per_batch
+        )
         tuned = evaluator.tune_threshold(dev_examples, predictions)
-        run_logger.info("Tuned no-answer threshold on dev for %s: %.3f (dev F1 %.2f)", pipeline.strategy.name, tuned.threshold, tuned.f1)
+        run_logger.info(
+            "Tuned no-answer threshold on dev for %s: %.3f (dev F1 %.2f)",
+            pipeline.strategy.name,
+            tuned.threshold,
+            tuned.f1,
+        )
         return tuned.threshold
     return float(setting)
 
 
 def report(run_logger: RunLogger, result: EvalResult) -> None:
-    flat = {**result.metrics, **result.retrieval, **{f"latency_{k}": v for k, v in result.latency.items()},
-            "peak_vram_gb": result.peak_vram_gb, "f1_ci_low": result.f1_ci["low"], "f1_ci_high": result.f1_ci["high"]}
+    flat = {
+        **result.metrics,
+        **result.retrieval,
+        **{f"latency_{k}": v for k, v in result.latency.items()},
+        "peak_vram_gb": result.peak_vram_gb,
+        "f1_ci_low": result.f1_ci["low"],
+        "f1_ci_high": result.f1_ci["high"],
+    }
     run_logger.log_eval(f"eval/{result.dataset}/{result.strategy}", 0, flat)
 
 
@@ -172,12 +218,21 @@ def compare_with_baseline(run_logger, config, dataset_results, examples_titles) 
         if name == config.baseline:
             continue
         diff = paired_bootstrap_diff(
-            result.scores.f1 * 100, base.scores.f1 * 100, config.options.bootstrap_samples,
-            seed=config.run.seed, groups=groups,
+            result.scores.f1 * 100,
+            base.scores.f1 * 100,
+            config.options.bootstrap_samples,
+            seed=config.run.seed,
+            groups=groups,
         )
         run_logger.info(
             "F1(%s) - F1(%s) on %s = %+.2f [95%% CI %+.2f, %+.2f]  P(diff<=0)=%.3f",
-            name, config.baseline, result.dataset, diff.mean, diff.low, diff.high, diff.prob_not_positive,
+            name,
+            config.baseline,
+            result.dataset,
+            diff.mean,
+            diff.low,
+            diff.high,
+            diff.prob_not_positive,
         )
         result.metrics["f1_diff_vs_baseline"] = diff.mean
         result.metrics["f1_diff_ci_low"] = diff.low
@@ -197,13 +252,19 @@ def write_summary(run_logger: RunLogger, results: list[EvalResult]) -> None:
                 row_key, column_key = key.split("|", 1)
                 table = breakdown_table_markdown(result, row_key, column_key)
                 if table:
-                    sections.append(f"\n## F1 by {row_key} x {column_key}: {result.dataset} / {result.strategy}\n\n{table}")
+                    sections.append(
+                        f"\n## F1 by {row_key} x {column_key}: {result.dataset} / {result.strategy}\n\n{table}"
+                    )
     (run_logger.run_dir / "results.md").write_text("\n".join(sections), encoding="utf-8")
 
     for dataset in sorted({result.dataset for result in results}):
         subset = [result for result in results if result.dataset == dataset]
         if len(subset) > 1:
-            plot_tradeoff(subset, run_logger.run_dir / f"tradeoff_{safe_name(dataset)}.png", title=f"F1 vs latency: {dataset}")
+            plot_tradeoff(
+                subset,
+                run_logger.run_dir / f"tradeoff_{safe_name(dataset)}.png",
+                title=f"F1 vs latency: {dataset}",
+            )
     run_logger.info("Wrote results.md / results.json to %s", run_logger.run_dir)
 
 

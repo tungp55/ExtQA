@@ -26,7 +26,9 @@ def read_json(path: Path) -> dict:
 def read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
 
 
 def summarize_run(run_dir: Path) -> dict:
@@ -50,7 +52,9 @@ def summarize_run(run_dir: Path) -> dict:
         "best_epoch": summary.get("best_epoch"),
         "train_minutes": (summary.get("train_seconds") or 0) / 60,
         "peak_vram_gb": max((r.get("vram_peak_gb", 0.0) for r in train_records), default=0.0),
-        "samples_per_s": statistics.mean([r["samples_per_s"] for r in train_records]) if train_records else None,
+        "samples_per_s": statistics.mean([r["samples_per_s"] for r in train_records])
+        if train_records
+        else None,
         "final_loss": train_records[-1]["loss"] if train_records else None,
         "dev_f1_by_epoch": [round(r["f1"], 2) for r in dev_records if "f1" in r],
     }
@@ -58,7 +62,11 @@ def summarize_run(run_dir: Path) -> dict:
     if config_path.exists():
         import yaml
 
-        row["seed"] = (yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}).get("run", {}).get("seed")
+        row["seed"] = (
+            (yaml.safe_load(config_path.read_text(encoding="utf-8")) or {})
+            .get("run", {})
+            .get("seed")
+        )
     for dataset, result in tests.items():
         row[f"test[{dataset}] EM"] = result["metrics"].get("exact_match")
         row[f"test[{dataset}] F1"] = result["metrics"].get("f1")
@@ -98,9 +106,13 @@ def plot_curves(run_dir: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("runs", nargs="+", type=Path, help="run folders (training runs)")
-    parser.add_argument("--plot", action="store_true", help="write curves.png into every run folder")
+    parser.add_argument(
+        "--plot", action="store_true", help="write curves.png into every run folder"
+    )
     args = parser.parse_args()
 
     rows = [summarize_run(path) for path in args.runs if (path / "run.json").exists()]
@@ -115,7 +127,17 @@ def main() -> int:
         groups[row["name"]].append(row)
 
     test_columns = sorted({key for row in rows for key in row if key.startswith("test[")})
-    header = ["name", "runs", "seeds", "best dev F1", "train min", "peak VRAM GB", "samples/s", "GPU", *test_columns]
+    header = [
+        "name",
+        "runs",
+        "seeds",
+        "best dev F1",
+        "train min",
+        "peak VRAM GB",
+        "samples/s",
+        "GPU",
+        *test_columns,
+    ]
     print("| " + " | ".join(header) + " |")
     print("|" + "---|" * len(header))
     for name, group in groups.items():

@@ -22,7 +22,9 @@ from extqa.training.run_logger import RunLogger
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--output-root")
@@ -36,7 +38,9 @@ def main() -> int:
     output_root = resolve_output_root(args.output_root, config.run.output_root)
     data_root = resolve_data_root(args.data_root or config.data_root)
 
-    run_logger = RunLogger(output_root, config.run.name, config=config, kind="eda", use_tensorboard=False)
+    run_logger = RunLogger(
+        output_root, config.run.name, config=config, kind="eda", use_tensorboard=False
+    )
     try:
         run(config, run_logger, data_root)
     except BaseException as error:  # noqa: BLE001
@@ -64,14 +68,21 @@ def run(config: EdaConfig, run_logger: RunLogger, data_root: Path) -> None:
         for name, examples in splits.items():
             run_logger.info("%s with %s", name, tokenizer_config.name)
             stats = token_stats(
-                examples, encoder, config.length_buckets, config.window_sizes, config.stride,
+                examples,
+                encoder,
+                config.length_buckets,
+                config.window_sizes,
+                config.stride,
                 max_unique_contexts=config.max_unique_contexts_slow_tokenizer if slow else None,
             )
             report["splits"][name]["tokenizers"][tokenizer_config.name] = stats
             run_logger.info(
                 "  context tokens mean=%.0f p95=%.0f max=%.0f | tokens/word=%.2f | histogram=%s",
-                stats["context_tokens"]["mean"], stats["context_tokens"]["p95"], stats["context_tokens"]["max"],
-                stats["tokens_per_word"], stats["context_length_histogram"],
+                stats["context_tokens"]["mean"],
+                stats["context_tokens"]["p95"],
+                stats["context_tokens"]["max"],
+                stats["tokens_per_word"],
+                stats["context_length_histogram"],
             )
 
     by_dataset: dict[str, list[str]] = {}
@@ -80,7 +91,9 @@ def run(config: EdaConfig, run_logger: RunLogger, data_root: Path) -> None:
     for names in by_dataset.values():
         for i, first in enumerate(names):
             for second in names[i + 1 :]:
-                report["overlaps"][f"{first} vs {second}"] = split_overlap(splits[first], splits[second])
+                report["overlaps"][f"{first} vs {second}"] = split_overlap(
+                    splits[first], splits[second]
+                )
     for pair, overlap in report["overlaps"].items():
         run_logger.info("overlap %s: %s", pair, overlap)
 
@@ -92,7 +105,9 @@ def run(config: EdaConfig, run_logger: RunLogger, data_root: Path) -> None:
 
 def to_markdown(report: dict, config: EdaConfig) -> str:
     lines = ["# Dataset analysis\n"]
-    lines.append("| Split | Examples | Contexts | Impossible % | Q/context | Mean ctx words | Answer start (rel.) | Offsets exact / total |")
+    lines.append(
+        "| Split | Examples | Contexts | Impossible % | Q/context | Mean ctx words | Answer start (rel.) | Offsets exact / total |"
+    )
     lines.append("|---|---|---|---|---|---|---|---|")
     for name, entry in report["splits"].items():
         b = entry["basic"]
@@ -107,24 +122,34 @@ def to_markdown(report: dict, config: EdaConfig) -> str:
     labels = bucket_labels(config.length_buckets)
     for tokenizer in config.tokenizers:
         lines.append(f"\n## Context length in tokens: {tokenizer.name}\n")
-        lines.append("| Split | mean | median | p95 | max | tokens/word | " + " | ".join(labels) + " |")
+        lines.append(
+            "| Split | mean | median | p95 | max | tokens/word | " + " | ".join(labels) + " |"
+        )
         lines.append("|---|---|---|---|---|---|" + "---|" * len(labels))
         for name, entry in report["splits"].items():
             stats = entry["tokenizers"][tokenizer.name]
             c = stats["context_tokens"]
-            histogram = " | ".join(str(stats["context_length_histogram"][label]) for label in labels)
+            histogram = " | ".join(
+                str(stats["context_length_histogram"][label]) for label in labels
+            )
             lines.append(
                 f"| {name} | {c['mean']:.0f} | {c['median']:.0f} | {c['p95']:.0f} | {c['max']:.0f} | "
                 f"{stats['tokens_per_word']:.2f} | {histogram} |"
             )
         lines.append(f"\nTruncation coverage and mean windows (stride {config.stride}):\n")
-        lines.append("| Split | " + " | ".join(f"W={w}: coverage % / windows" for w in config.window_sizes) + " |")
+        lines.append(
+            "| Split | "
+            + " | ".join(f"W={w}: coverage % / windows" for w in config.window_sizes)
+            + " |"
+        )
         lines.append("|---|" + "---|" * len(config.window_sizes))
         for name, entry in report["splits"].items():
             cells = []
             for w in config.window_sizes:
                 info = entry["tokenizers"][tokenizer.name]["window_sizes"][str(w)]
-                cells.append(f"{info['truncation_answer_coverage_pct']:.1f} / {info['mean_windows_with_stride']:.1f}")
+                cells.append(
+                    f"{info['truncation_answer_coverage_pct']:.1f} / {info['mean_windows_with_stride']:.1f}"
+                )
             lines.append(f"| {name} | " + " | ".join(cells) + " |")
 
     lines.append("\n## Question types\n")
@@ -151,9 +176,16 @@ def make_figures(report: dict, config: EdaConfig, folder: Path) -> None:
         figure, axis = plt.subplots(figsize=(9, 4.5))
         width = 0.8 / max(1, len(names))
         for index, name in enumerate(names):
-            histogram = report["splits"][name]["tokenizers"][tokenizer.name]["context_length_histogram"]
+            histogram = report["splits"][name]["tokenizers"][tokenizer.name][
+                "context_length_histogram"
+            ]
             counts = np.asarray([histogram[label] for label in labels], dtype=float)
-            axis.bar(np.arange(len(labels)) + index * width, 100 * counts / max(1, counts.sum()), width, label=name)
+            axis.bar(
+                np.arange(len(labels)) + index * width,
+                100 * counts / max(1, counts.sum()),
+                width,
+                label=name,
+            )
         axis.set_xticks(np.arange(len(labels)) + 0.4 - width / 2)
         axis.set_xticklabels(labels)
         axis.set_xlabel(f"context length ({tokenizer.name} tokens)")
@@ -168,7 +200,12 @@ def make_figures(report: dict, config: EdaConfig, folder: Path) -> None:
         position = report["splits"][name]["basic"]["answer_position"]
         if position["count"]:
             histogram = np.asarray(position["histogram"], dtype=float)
-            axis.plot(np.linspace(0.05, 0.95, len(histogram)), 100 * histogram / histogram.sum(), marker="o", label=name)
+            axis.plot(
+                np.linspace(0.05, 0.95, len(histogram)),
+                100 * histogram / histogram.sum(),
+                marker="o",
+                label=name,
+            )
     axis.set_xlabel("relative position of the answer start in the context")
     axis.set_ylabel("% of answers")
     axis.legend(fontsize=7)

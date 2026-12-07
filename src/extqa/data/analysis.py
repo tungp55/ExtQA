@@ -66,10 +66,25 @@ def describe_lengths(values: Sequence[int]) -> dict[str, float]:
 # Order matters: the first matching rule wins.
 _QUESTION_RULES: list[tuple[str, re.Pattern]] = [
     ("quantity", re.compile(r"\b(bao nhiêu|mấy|bao lâu|bao xa)\b", re.IGNORECASE)),
-    ("time", re.compile(r"\b(khi nào|năm nào|ngày nào|tháng nào|thời gian nào|lúc nào|bao giờ|vào năm)\b", re.IGNORECASE)),
-    ("location", re.compile(r"\b(ở đâu|đâu|nơi nào|địa điểm nào|tỉnh nào|thành phố nào|nước nào|quốc gia nào)\b", re.IGNORECASE)),
+    (
+        "time",
+        re.compile(
+            r"\b(khi nào|năm nào|ngày nào|tháng nào|thời gian nào|lúc nào|bao giờ|vào năm)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "location",
+        re.compile(
+            r"\b(ở đâu|đâu|nơi nào|địa điểm nào|tỉnh nào|thành phố nào|nước nào|quốc gia nào)\b",
+            re.IGNORECASE,
+        ),
+    ),
     ("reason", re.compile(r"\b(tại sao|vì sao|do đâu|nguyên nhân|lý do)\b", re.IGNORECASE)),
-    ("manner", re.compile(r"\b(như thế nào|ra sao|thế nào|bằng cách nào|bằng cách)\b", re.IGNORECASE)),
+    (
+        "manner",
+        re.compile(r"\b(như thế nào|ra sao|thế nào|bằng cách nào|bằng cách)\b", re.IGNORECASE),
+    ),
     ("person", re.compile(r"\b(ai|người nào|nhân vật nào|tác giả nào)\b", re.IGNORECASE)),
     ("what", re.compile(r"\b(gì|cái nào|nào|là)\b", re.IGNORECASE)),
 ]
@@ -98,7 +113,11 @@ def answer_position_histogram(examples: Sequence[QAExample], bins: int = 10) -> 
     if not relative:
         return {"count": 0, "histogram": [], "mean": None}
     histogram, _ = np.histogram(relative, bins=bins, range=(0.0, 1.0))
-    return {"count": len(relative), "histogram": histogram.tolist(), "mean": float(np.mean(relative))}
+    return {
+        "count": len(relative),
+        "histogram": histogram.tolist(),
+        "mean": float(np.mean(relative)),
+    }
 
 
 def check_offsets(examples: Sequence[QAExample]) -> dict:
@@ -239,7 +258,9 @@ def token_stats(
     for size in window_sizes:
         inside, windows = 0, []
         for example in answerable:
-            first = encoder.encode_windows(example.question, example.context, size, stride, first_window_only=True)[0]
+            first = encoder.encode_windows(
+                example.question, example.context, size, stride, first_window_only=True
+            )[0]
             start, end = first.char_span
             inside += any(start <= a.start and a.end <= end for a in example.answers)
 

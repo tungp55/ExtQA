@@ -66,7 +66,9 @@ def f1_score(prediction: str, gold: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
-def score_prediction(prediction: str, gold_answers: Sequence[str], is_impossible: bool) -> tuple[float, float]:
+def score_prediction(
+    prediction: str, gold_answers: Sequence[str], is_impossible: bool
+) -> tuple[float, float]:
     """``(exact_match, f1)`` of one prediction, best over the gold answers."""
     if is_impossible or not gold_answers:
         no_answer_correct = float(normalize_answer(prediction) == "")
@@ -170,7 +172,9 @@ def summarize_scores(scores: ExampleScores) -> dict[str, float]:
     return result
 
 
-def evaluate_predictions(examples: Sequence[QAExample], predictions: Mapping[str, str]) -> dict[str, float]:
+def evaluate_predictions(
+    examples: Sequence[QAExample], predictions: Mapping[str, str]
+) -> dict[str, float]:
     """Convenience: score and summarise in one call."""
     return summarize_scores(compute_scores(examples, predictions))
 
@@ -237,7 +241,10 @@ def tune_null_threshold(
 
     step = max(1, n // 200)
     curve = [
-        (float(sorted_diffs[k - 1]) if k > 0 else float(sorted_diffs[0]) - 1.0, 100.0 * float(totals_f1[k] / n))
+        (
+            float(sorted_diffs[k - 1]) if k > 0 else float(sorted_diffs[0]) - 1.0,
+            100.0 * float(totals_f1[k] / n),
+        )
         for k in range(0, n + 1, step)
     ]
     return ThresholdResult(

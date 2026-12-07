@@ -74,7 +74,9 @@ def test_build_retriever_validation():
 def test_dense_retriever_interface_with_tiny_model(bert_tokenizer, make_tiny_model):
     """The dense retriever only needs a tokenizer and an encoder; no download in tests."""
     model = make_tiny_model(bert_tokenizer).encoder
-    retriever = DenseRetriever("tiny", device="cpu", model=model, tokenizer=bert_tokenizer, max_length=32)
+    retriever = DenseRetriever(
+        "tiny", device="cpu", model=model, tokenizer=bert_tokenizer, max_length=32
+    )
 
     scores = retriever.score("Cà phê trồng ở đâu?", PASSAGES)
     assert scores.shape == (len(PASSAGES),)

@@ -93,7 +93,9 @@ def test_windows_cover_the_whole_context(encoder_name, request, long_context):
 @pytest.mark.parametrize("encoder_name", ENCODER_FIXTURES)
 def test_first_window_only(encoder_name, request, long_context):
     encoder = request.getfixturevalue(encoder_name)
-    windows = encoder.encode_windows("Ai viết truyện Kiều?", long_context, 64, 16, first_window_only=True)
+    windows = encoder.encode_windows(
+        "Ai viết truyện Kiều?", long_context, 64, 16, first_window_only=True
+    )
     assert len(windows) == 1
     assert windows[0].char_span[0] <= 1
 
@@ -118,8 +120,12 @@ def test_answer_in_late_window_gets_cls_label_in_first_window(bert_encoder, long
 
 def test_negative_keep_prob_zero_drops_negative_windows(bert_encoder, long_context):
     example = make_example("x", long_context, "Tỉnh nào trồng cà phê?", "Tây Nguyên")
-    keep_all = QAFeatureBuilder(bert_encoder, 64, 16, negative_keep_prob=1.0).build_train_features([example])
-    keep_none = QAFeatureBuilder(bert_encoder, 64, 16, negative_keep_prob=0.0).build_train_features([example])
+    keep_all = QAFeatureBuilder(bert_encoder, 64, 16, negative_keep_prob=1.0).build_train_features(
+        [example]
+    )
+    keep_none = QAFeatureBuilder(bert_encoder, 64, 16, negative_keep_prob=0.0).build_train_features(
+        [example]
+    )
 
     assert len(keep_none) < len(keep_all)
     assert all(feature.has_answer for feature in keep_none)
@@ -151,7 +157,13 @@ def test_collator_pads_and_builds_labels(bert_encoder, short_examples):
     batch_size, length = batch["input_ids"].shape
     assert batch_size == len(features)
     assert length % 8 == 0
-    assert set(batch) == {"input_ids", "attention_mask", "token_type_ids", "start_positions", "end_positions"}
+    assert set(batch) == {
+        "input_ids",
+        "attention_mask",
+        "token_type_ids",
+        "start_positions",
+        "end_positions",
+    }
     assert batch["start_positions"].shape == (batch_size,)
     # padding is masked out
     lengths = batch["attention_mask"].sum(dim=1).tolist()

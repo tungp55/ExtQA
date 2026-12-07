@@ -7,7 +7,9 @@ import pandas as pd
 
 def squad_json(path, articles):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": "1.1", "data": articles}, ensure_ascii=False), encoding="utf-8")
+    path.write_text(
+        json.dumps({"version": "1.1", "data": articles}, ensure_ascii=False), encoding="utf-8"
+    )
 
 
 def make_article(title, n_paragraphs=2, n_questions=2):
@@ -42,7 +44,10 @@ def write_viquad_parquet(root, split, titles):
                     "title": title,
                     "context": context,
                     "question": f"Đáp án của {title} là gì?",
-                    "answers": {"text": [] if impossible else [answer], "answer_start": [] if impossible else [context.index(answer)]},
+                    "answers": {
+                        "text": [] if impossible else [answer],
+                        "answer_start": [] if impossible else [context.index(answer)],
+                    },
                     "is_impossible": impossible,
                     "plausible_answers": {"text": [], "answer_start": []},
                 }

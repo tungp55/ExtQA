@@ -82,13 +82,20 @@ def test_gold_paragraph_position_start_middle_end(pool):
     by_source = {}
     for example in built:
         if example.extra["target_tokens"] == 600:
-            by_source.setdefault(example.extra["source_id"], {})[example.extra["answer_position"]] = example
+            by_source.setdefault(example.extra["source_id"], {})[
+                example.extra["answer_position"]
+            ] = example
 
     for variants in by_source.values():
         start, middle, end = variants["start"], variants["middle"], variants["end"]
         assert start.extra["gold_paragraph_start"] == 0
         assert end.extra["gold_paragraph_end"] == len(end.context)
-        assert 0 < middle.extra["gold_paragraph_start"] < middle.extra["gold_paragraph_end"] < len(middle.context)
+        assert (
+            0
+            < middle.extra["gold_paragraph_start"]
+            < middle.extra["gold_paragraph_end"]
+            < len(middle.context)
+        )
         # relative answer position grows from start to end
         assert (
             start.extra["answer_relative_position"]
@@ -97,17 +104,23 @@ def test_gold_paragraph_position_start_middle_end(pool):
         )
         # the gold paragraph text itself is unchanged
         for variant in (start, middle, end):
-            gold = variant.context[variant.extra["gold_paragraph_start"] : variant.extra["gold_paragraph_end"]]
+            gold = variant.context[
+                variant.extra["gold_paragraph_start"] : variant.extra["gold_paragraph_end"]
+            ]
             assert variant.answers[0].text in gold
 
 
 def test_same_distractors_for_all_positions(pool):
     _, built = build(pool)
-    group = [e for e in built if e.extra["source_id"] == "q-0-0" and e.extra["target_tokens"] == 600]
+    group = [
+        e for e in built if e.extra["source_id"] == "q-0-0" and e.extra["target_tokens"] == 600
+    ]
     assert len(group) == 3
     bags = []
     for example in group:
-        gold = example.context[example.extra["gold_paragraph_start"] : example.extra["gold_paragraph_end"]]
+        gold = example.context[
+            example.extra["gold_paragraph_start"] : example.extra["gold_paragraph_end"]
+        ]
         remainder = example.context.replace(gold, "")
         bags.append(sorted(remainder.split()))
     assert bags[0] == bags[1] == bags[2]  # only the position of the gold paragraph differs
@@ -117,7 +130,9 @@ def test_distractors_come_from_other_articles_and_never_contain_the_answer(pool)
     _, built = build(pool)
     titles_to_marker = {e.title: f"chủ đề{e.title.split()[-1]}" for e in pool}
     for example in built:
-        gold = example.context[example.extra["gold_paragraph_start"] : example.extra["gold_paragraph_end"]]
+        gold = example.context[
+            example.extra["gold_paragraph_start"] : example.extra["gold_paragraph_end"]
+        ]
         distractors = example.context.replace(gold, "")
         for answer in example.answers:
             assert answer.text.lower() not in distractors.lower()
@@ -139,12 +154,26 @@ def test_hard_mode_prefers_topically_similar_paragraphs():
     for example in pool:
         if example.title == "bài 5":
             example.context = example.context.replace("chủ đề5", "chủ đề0")
-            example.answers = [Answer(example.answers[0].text, example.context.index(example.answers[0].text))]
+            example.answers = [
+                Answer(example.answers[0].text, example.context.index(example.answers[0].text))
+            ]
 
-    hard = ViQuADLongBuilder(word_counter, (150, 300), distractor_mode="hard", max_gold_tokens=120, seed=1)
-    rand = ViQuADLongBuilder(word_counter, (150, 300), distractor_mode="random", max_gold_tokens=120, seed=1)
-    hard_built = [e for e in hard.build(pool) if e.extra["source_id"] == "q-0-0" and e.extra["target_tokens"] == 150]
-    rand_built = [e for e in rand.build(pool) if e.extra["source_id"] == "q-0-0" and e.extra["target_tokens"] == 150]
+    hard = ViQuADLongBuilder(
+        word_counter, (150, 300), distractor_mode="hard", max_gold_tokens=120, seed=1
+    )
+    rand = ViQuADLongBuilder(
+        word_counter, (150, 300), distractor_mode="random", max_gold_tokens=120, seed=1
+    )
+    hard_built = [
+        e
+        for e in hard.build(pool)
+        if e.extra["source_id"] == "q-0-0" and e.extra["target_tokens"] == 150
+    ]
+    rand_built = [
+        e
+        for e in rand.build(pool)
+        if e.extra["source_id"] == "q-0-0" and e.extra["target_tokens"] == 150
+    ]
 
     hard_hits = sum(e.context.count("chủ đề0") for e in hard_built)
     rand_hits = sum(e.context.count("chủ đề0") for e in rand_built)
@@ -183,6 +212,9 @@ def test_works_with_a_real_tokenizer_counter(pool, bert_encoder):
     built = builder.build(pool)
     assert built
     for example in built:
-        assert example.context[example.answers[0].start : example.answers[0].end] == example.answers[0].text
+        assert (
+            example.context[example.answers[0].start : example.answers[0].end]
+            == example.answers[0].text
+        )
         target = example.extra["target_tokens"]
         assert 0.85 * target <= bert_encoder.count_tokens(example.context) <= 1.05 * target

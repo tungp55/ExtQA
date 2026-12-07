@@ -93,7 +93,9 @@ class QAEvaluator:
         examples_per_batch = 1 if latency_mode else self.options.examples_per_batch
 
         if latency_mode and self.options.warmup_examples > 0:
-            pipeline.predict(examples[: self.options.warmup_examples], examples_per_batch=1)  # discard
+            pipeline.predict(
+                examples[: self.options.warmup_examples], examples_per_batch=1
+            )  # discard
 
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
@@ -103,15 +105,28 @@ class QAEvaluator:
         if self.show_progress:
             from tqdm import tqdm
 
-            progress = lambda iterable: tqdm(iterable, desc=f"{pipeline.strategy.name} on {dataset_name}", leave=False)
+            description = f"{pipeline.strategy.name} on {dataset_name}"
+
+            def progress(iterable):
+                return tqdm(iterable, desc=description, leave=False)
 
         started = time.perf_counter()
-        predictions = pipeline.predict(examples, examples_per_batch=examples_per_batch, progress=progress)
+        predictions = pipeline.predict(
+            examples, examples_per_batch=examples_per_batch, progress=progress
+        )
         wall_seconds = time.perf_counter() - started
 
-        peak_vram = torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else 0.0
+        peak_vram = (
+            torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else 0.0
+        )
         return self.summarize(
-            pipeline.strategy.name, dataset_name, examples, predictions, null_threshold, wall_seconds, peak_vram
+            pipeline.strategy.name,
+            dataset_name,
+            examples,
+            predictions,
+            null_threshold,
+            wall_seconds,
+            peak_vram,
         )
 
     def summarize(
@@ -129,8 +144,14 @@ class QAEvaluator:
         scores = compute_scores(examples, texts)
         metrics = summarize_scores(scores)
 
-        groups = [example.title for example in examples] if self.options.bootstrap_by == "title" else None
-        ci = bootstrap_ci(scores.f1 * 100, self.options.bootstrap_samples, seed=self.seed, groups=groups)
+        groups = (
+            [example.title for example in examples]
+            if self.options.bootstrap_by == "title"
+            else None
+        )
+        ci = bootstrap_ci(
+            scores.f1 * 100, self.options.bootstrap_samples, seed=self.seed, groups=groups
+        )
 
         return EvalResult(
             strategy=strategy_name,
@@ -150,7 +171,9 @@ class QAEvaluator:
     # ------------------------------------------------------------------ helpers
 
     @staticmethod
-    def tune_threshold(examples: Sequence[QAExample], predictions: Sequence[Prediction]) -> ThresholdResult:
+    def tune_threshold(
+        examples: Sequence[QAExample], predictions: Sequence[Prediction]
+    ) -> ThresholdResult:
         """Best no-answer threshold on a development set (see :func:`tune_null_threshold`)."""
         by_id = {p.example_id: p for p in predictions}
         ordered = [by_id[example.id] for example in examples]
@@ -206,7 +229,10 @@ class QAEvaluator:
             if not any(part in example.extra for example in examples for part in parts):
                 continue  # this dataset does not have the attribute (e.g. no ViQuAD-Long metadata)
             labels = np.asarray(
-                ["|".join(str(example.extra.get(part, "?")) for part in parts) for example in examples]
+                [
+                    "|".join(str(example.extra.get(part, "?")) for part in parts)
+                    for example in examples
+                ]
             )
             per_value: dict[str, dict[str, float]] = {}
             for value in sorted(set(labels), key=_natural_key):
@@ -284,7 +310,9 @@ class DevEvaluator:
 
         answerable = [p for p in predictions if p.gold_in_read is not None]
         if answerable:
-            metrics["answer_coverage"] = 100.0 * float(np.mean([p.gold_in_read for p in answerable]))
+            metrics["answer_coverage"] = 100.0 * float(
+                np.mean([p.gold_in_read for p in answerable])
+            )
         if threshold is not None:
             metrics["threshold"] = threshold
         metrics["windows_per_question"] = float(np.mean([p.n_windows_total for p in predictions]))

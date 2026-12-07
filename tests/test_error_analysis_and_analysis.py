@@ -16,7 +16,12 @@ from extqa.inference.pipeline import Prediction
 
 def test_bucket_labels_follow_the_outline():
     assert bucket_labels([256, 512, 1024, 2048, 4096]) == [
-        "0-256", "257-512", "513-1024", "1025-2048", "2049-4096", ">4096"
+        "0-256",
+        "257-512",
+        "513-1024",
+        "1025-2048",
+        "2049-4096",
+        ">4096",
     ]
 
 
@@ -77,7 +82,10 @@ def test_token_stats_with_tiny_tokenizer(bert_encoder, short_examples, long_cont
         stride=8,
     )
     assert stats["context_tokens"]["max"] > 256
-    assert sum(stats["context_length_histogram"].values()) == len({e.context for e in short_examples}) + 1
+    assert (
+        sum(stats["context_length_histogram"].values())
+        == len({e.context for e in short_examples}) + 1
+    )
     assert stats["tokens_per_word"] > 1.0
     small, large = stats["window_sizes"]["48"], stats["window_sizes"]["96"]
     assert small["truncation_answer_coverage_pct"] <= large["truncation_answer_coverage_pct"]
@@ -91,9 +99,20 @@ def test_token_stats_with_tiny_tokenizer(bert_encoder, short_examples, long_cont
 
 def prediction(text, start, end, gold_in_read=True, null_diff=-1.0):
     return Prediction(
-        example_id="e", strategy_kind="sliding_window", best_text=text, score=1.0, null_score=0.0,
-        null_diff=null_diff, char_start=start, char_end=end, window_char_span=(0, 100),
-        n_windows_total=1, n_windows_read=1, gold_in_read=gold_in_read, gold_in_any=gold_in_read, gold_rank=None,
+        example_id="e",
+        strategy_kind="sliding_window",
+        best_text=text,
+        score=1.0,
+        null_score=0.0,
+        null_diff=null_diff,
+        char_start=start,
+        char_end=end,
+        window_char_span=(0, 100),
+        n_windows_total=1,
+        n_windows_read=1,
+        gold_in_read=gold_in_read,
+        gold_in_any=gold_in_read,
+        gold_rank=None,
     )
 
 
@@ -118,19 +137,29 @@ def test_categories_for_answerable_examples(text, start, end, expected):
 
 
 def test_not_read_beats_wrong_span_and_abstention():
-    assert categorize(EXAMPLE, prediction("Ba Đình", 0, 5, gold_in_read=False), "Ba Đình") == "answer_not_read"
-    assert categorize(EXAMPLE, prediction("Ba Đình", 0, 5, gold_in_read=True), "") == "false_no_answer"
+    assert (
+        categorize(EXAMPLE, prediction("Ba Đình", 0, 5, gold_in_read=False), "Ba Đình")
+        == "answer_not_read"
+    )
+    assert (
+        categorize(EXAMPLE, prediction("Ba Đình", 0, 5, gold_in_read=True), "") == "false_no_answer"
+    )
 
 
 def test_unanswerable_categories():
     impossible = QAExample("i", "t", CONTEXT, "q", [], is_impossible=True)
     assert categorize(impossible, prediction("", 0, 0, gold_in_read=None), "") == "correct"
-    assert categorize(impossible, prediction("Ba Đình", 0, 5, gold_in_read=None), "Ba Đình") == "false_answer"
+    assert (
+        categorize(impossible, prediction("Ba Đình", 0, 5, gold_in_read=None), "Ba Đình")
+        == "false_answer"
+    )
 
 
 def test_analyze_errors_counts_and_cases():
     wrong = Prediction(**{**prediction("Ba Đình", 0, 5).__dict__, "example_id": "w"})
-    right = Prediction(**{**prediction("Hồ Chí Minh", GOLD_START, GOLD_END).__dict__, "example_id": "r"})
+    right = Prediction(
+        **{**prediction("Hồ Chí Minh", GOLD_START, GOLD_END).__dict__, "example_id": "r"}
+    )
     examples = [
         QAExample("w", "t", CONTEXT, "q1", [Answer("Hồ Chí Minh", GOLD_START)]),
         QAExample("r", "t", CONTEXT, "q2", [Answer("Hồ Chí Minh", GOLD_START)]),

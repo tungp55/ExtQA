@@ -123,7 +123,9 @@ class FastTokenizerEncoder(WindowEncoder):
         self._num_special = tokenizer.num_special_tokens_to_add(pair=True)
 
     @classmethod
-    def from_pretrained(cls, name_or_path: str, max_question_tokens: int = 64) -> "FastTokenizerEncoder":
+    def from_pretrained(
+        cls, name_or_path: str, max_question_tokens: int = 64
+    ) -> "FastTokenizerEncoder":
         from transformers import AutoTokenizer
 
         tokenizer = AutoTokenizer.from_pretrained(name_or_path, use_fast=True)
@@ -174,15 +176,21 @@ class FastTokenizerEncoder(WindowEncoder):
         for index in range(len(encoding["input_ids"])):
             sequence_ids = encoding.sequence_ids(index)
             offsets = np.asarray(encoding["offset_mapping"][index], dtype=np.int64).reshape(-1, 2)
-            is_context = np.fromiter((sid == 1 for sid in sequence_ids), dtype=bool, count=len(sequence_ids))
+            is_context = np.fromiter(
+                (sid == 1 for sid in sequence_ids), dtype=bool, count=len(sequence_ids)
+            )
             offsets[~is_context] = NO_OFFSET
 
-            token_types = encoding["token_type_ids"][index] if "token_type_ids" in encoding else None
+            token_types = (
+                encoding["token_type_ids"][index] if "token_type_ids" in encoding else None
+            )
             windows.append(
                 EncodedWindow(
                     input_ids=np.asarray(encoding["input_ids"][index], dtype=np.int64),
                     offsets=offsets,
-                    token_type_ids=None if token_types is None else np.asarray(token_types, dtype=np.int64),
+                    token_type_ids=None
+                    if token_types is None
+                    else np.asarray(token_types, dtype=np.int64),
                 )
             )
 

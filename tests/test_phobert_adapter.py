@@ -92,7 +92,11 @@ def test_windows_have_phobert_special_token_layout(phobert_encoder):
     assert window.token_type_ids is None
     # <s> question </s></s> context </s>: two separators in a row before the context
     first_context = window.context_token_indices[0]
-    assert window.input_ids[first_context - 1] == window.input_ids[first_context - 2] == tokenizer.sep_token_id
+    assert (
+        window.input_ids[first_context - 1]
+        == window.input_ids[first_context - 2]
+        == tokenizer.sep_token_id
+    )
 
 
 def test_answer_labels_round_trip_with_whitespace_segmenter(phobert_encoder, short_examples):
@@ -145,7 +149,9 @@ def test_start_label_points_to_first_and_end_label_to_last_subtoken(phobert_toke
 
     start_token, end_token = char_span_to_token_span(window, answer_start, answer_end)
     word_tokens = [
-        i for i in window.context_token_indices if tuple(window.offsets[i]) == (answer_start, answer_end)
+        i
+        for i in window.context_token_indices
+        if tuple(window.offsets[i]) == (answer_start, answer_end)
     ]
     assert len(word_tokens) > 1  # the rare word really is several sub-tokens
     assert start_token == word_tokens[0]
@@ -165,7 +171,10 @@ def test_sliding_windows_cover_context_and_respect_stride(phobert_encoder, long_
 
 
 def test_first_window_only_and_stride_validation(phobert_encoder, long_context):
-    assert len(phobert_encoder.encode_windows("Hỏi?", long_context, 64, 12, first_window_only=True)) == 1
+    assert (
+        len(phobert_encoder.encode_windows("Hỏi?", long_context, 64, 12, first_window_only=True))
+        == 1
+    )
     with pytest.raises(ValueError, match="stride"):
         phobert_encoder.encode_windows("Hỏi?", long_context, 32, 60)
 
@@ -214,5 +223,7 @@ def test_pyvi_segmenter_round_trips_on_real_text(phobert_tokenizer):
     example = make_example("p", CORPUS[0], "Thủ đô ở đâu?", "Hà Nội")
     feature = QAFeatureBuilder(encoder, 64, 16).build_train_features([example])[0]
     assert feature.has_answer
-    covered = CORPUS[0][feature.offsets[feature.start_position][0] : feature.offsets[feature.end_position][1]]
+    covered = CORPUS[0][
+        feature.offsets[feature.start_position][0] : feature.offsets[feature.end_position][1]
+    ]
     assert covered == "Hà Nội"

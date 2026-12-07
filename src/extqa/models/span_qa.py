@@ -91,7 +91,10 @@ class SpanQAModel(nn.Module):
         start_positions: torch.Tensor | None = None,
         end_positions: torch.Tensor | None = None,
     ) -> QAOutput:
-        encoder_inputs: dict[str, torch.Tensor] = {"input_ids": input_ids, "attention_mask": attention_mask}
+        encoder_inputs: dict[str, torch.Tensor] = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+        }
         if token_type_ids is not None:
             encoder_inputs["token_type_ids"] = token_type_ids
         if global_attention_mask is not None:
@@ -188,7 +191,11 @@ class SpanQAModel(nn.Module):
         save_file(state, str(temporary))
         temporary.replace(directory / WEIGHTS_FILE)  # atomic: a crash never leaves a broken file
 
-        meta = {"class": "SpanQAModel", "head_dropout": self.head_dropout, "dtype": str(dtype or "float32")}
+        meta = {
+            "class": "SpanQAModel",
+            "head_dropout": self.head_dropout,
+            "dtype": str(dtype or "float32"),
+        }
         (directory / MODEL_META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     @classmethod
@@ -201,7 +208,9 @@ class SpanQAModel(nn.Module):
         directory = Path(directory)
         config = AutoConfig.from_pretrained(str(directory))
         meta_path = directory / MODEL_META_FILE
-        head_dropout = json.loads(meta_path.read_text())["head_dropout"] if meta_path.exists() else 0.1
+        head_dropout = (
+            json.loads(meta_path.read_text())["head_dropout"] if meta_path.exists() else 0.1
+        )
 
         model = cls.from_encoder_config(config, head_dropout=head_dropout)
         state = load_file(str(directory / WEIGHTS_FILE), device=map_location)
@@ -210,5 +219,7 @@ class SpanQAModel(nn.Module):
         missing = [key for key in missing if not key.endswith("position_ids")]
         unexpected = [key for key in unexpected if not key.endswith("position_ids")]
         if missing or unexpected:
-            raise RuntimeError(f"Checkpoint mismatch. missing={missing[:5]} unexpected={unexpected[:5]}")
+            raise RuntimeError(
+                f"Checkpoint mismatch. missing={missing[:5]} unexpected={unexpected[:5]}"
+            )
         return model

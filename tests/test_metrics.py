@@ -18,7 +18,12 @@ from extqa.evaluation.metrics import (
 
 def example(example_id, answers, impossible=False, title="t"):
     return QAExample(
-        example_id, title, "ngữ cảnh", "câu hỏi", [Answer(a, 0) for a in answers], is_impossible=impossible
+        example_id,
+        title,
+        "ngữ cảnh",
+        "câu hỏi",
+        [Answer(a, 0) for a in answers],
+        is_impossible=impossible,
     )
 
 
@@ -98,7 +103,8 @@ def test_tune_null_threshold_finds_separating_threshold():
 
     # applying that threshold reproduces the F1
     answers = {
-        e.id: (t if d <= result.threshold else "") for e, t, d in zip(examples, best_texts, null_diffs)
+        e.id: (t if d <= result.threshold else "")
+        for e, t, d in zip(examples, best_texts, null_diffs)
     }
     assert evaluate_predictions(examples, answers)["f1"] == pytest.approx(100.0)
 

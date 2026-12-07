@@ -39,7 +39,11 @@ logger = logging.getLogger(__name__)
 
 TokenCounter = Callable[[str], int]
 
-POSITION_FRACTION = {"start": 0.0, "middle": 0.5, "end": 1.0}  # share of distractors BEFORE the gold
+POSITION_FRACTION = {
+    "start": 0.0,
+    "middle": 0.5,
+    "end": 1.0,
+}  # share of distractors BEFORE the gold
 MIN_FRAGMENT_TOKENS = 16  # do not append a distractor fragment shorter than this
 
 
@@ -114,7 +118,9 @@ class ViQuADLongBuilder:
 
     # ------------------------------------------------------------------ public
 
-    def build(self, examples: Sequence[QAExample], pool: Sequence[QAExample] | None = None) -> list[QAExample]:
+    def build(
+        self, examples: Sequence[QAExample], pool: Sequence[QAExample] | None = None
+    ) -> list[QAExample]:
         """Create the long-context examples.
 
         Args:
@@ -140,7 +146,9 @@ class ViQuADLongBuilder:
             report.used_examples += 1
             candidates = self._candidate_order(example, paragraphs, index)
             for target in self.target_tokens:
-                built.extend(self._build_for_target(example, gold_tokens, target, candidates, paragraphs))
+                built.extend(
+                    self._build_for_target(example, gold_tokens, target, candidates, paragraphs)
+                )
 
         report.built_examples = len(built)
         logger.info("ViQuAD-Long built: %s", report)
@@ -210,7 +218,16 @@ class ViQuADLongBuilder:
             before = [text for text, _ in segments[:split]]
             after = [text for text, _ in segments[split:]]
             results.append(
-                self._assemble(example, gold_tokens, target, position, before, after, sum(segment_tokens), len(segments))
+                self._assemble(
+                    example,
+                    gold_tokens,
+                    target,
+                    position,
+                    before,
+                    after,
+                    sum(segment_tokens),
+                    len(segments),
+                )
             )
         return results
 

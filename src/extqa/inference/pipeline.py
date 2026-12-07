@@ -62,7 +62,9 @@ class Prediction:
     gold_in_read: bool | None  # gold span fully inside one of the windows the reader saw
     gold_in_any: bool | None  # gold span fully inside one window of the full chunking
     gold_rank: int | None  # rank (1 = best) of the first retrieved window containing the gold
-    timings_ms: dict[str, float] = field(default_factory=dict)  # tokenize/retrieve/reader/decode/total
+    timings_ms: dict[str, float] = field(
+        default_factory=dict
+    )  # tokenize/retrieve/reader/decode/total
 
     def final_text(self, null_threshold: float | None) -> str:
         """Return ``""`` (no answer) if ``null_diff > threshold``, else the best span."""
@@ -109,7 +111,9 @@ class LongDocQAPipeline:
         global_attention_on_question: bool = False,
     ) -> None:
         if strategy.kind not in STRATEGY_KINDS:
-            raise ValueError(f"Unknown strategy kind {strategy.kind!r}; choose from {STRATEGY_KINDS}")
+            raise ValueError(
+                f"Unknown strategy kind {strategy.kind!r}; choose from {STRATEGY_KINDS}"
+            )
         if strategy.max_length > model.max_sequence_length:
             raise ValueError(
                 f"Strategy {strategy.name!r} uses max_length={strategy.max_length} but the model supports "
@@ -124,11 +128,15 @@ class LongDocQAPipeline:
         self.forward_batch_size = forward_batch_size
         self.decoder = SpanDecoder(decoding.max_answer_length, decoding.n_best)
         self.collator = QACollator(
-            encoder.pad_token_id, pad_to_multiple_of=1, global_attention_on_question=global_attention_on_question
+            encoder.pad_token_id,
+            pad_to_multiple_of=1,
+            global_attention_on_question=global_attention_on_question,
         )
 
         if strategy.kind == "retrieve":
-            self.retriever = retriever or build_retriever(strategy.retriever, strategy.dense_model, str(device))
+            self.retriever = retriever or build_retriever(
+                strategy.retriever, strategy.dense_model, str(device)
+            )
         else:
             self.retriever = None
 
@@ -237,7 +245,9 @@ class LongDocQAPipeline:
 
     # ------------------------------------------------------------------ strategies
 
-    def _select_windows(self, example: QAExample, windows: list[EncodedWindow]) -> tuple[list[int], list[int]]:
+    def _select_windows(
+        self, example: QAExample, windows: list[EncodedWindow]
+    ) -> tuple[list[int], list[int]]:
         """Return ``(windows to read, full ranking)``. The ranking is only filled for retrieval."""
         everything = list(range(len(windows)))
         kind = self.strategy.kind
@@ -302,7 +312,9 @@ class LongDocQAPipeline:
                     )
                 )
 
-            batch = {name: tensor.to(self.device) for name, tensor in self.collator(features).items()}
+            batch = {
+                name: tensor.to(self.device) for name, tensor in self.collator(features).items()
+            }
             with torch.inference_mode(), self._autocast():
                 output = self.model(**batch)
             start_logits = output.start_logits.float().cpu().numpy()

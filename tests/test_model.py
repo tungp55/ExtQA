@@ -59,9 +59,13 @@ def test_one_gradient_step_reduces_loss(bert_tokenizer, make_tiny_model, batch):
     assert loss.item() < first.item() * 0.7
 
 
-def test_max_sequence_length_accounts_for_roberta_padding_offset(bert_tokenizer, roberta_tokenizer, make_tiny_model):
+def test_max_sequence_length_accounts_for_roberta_padding_offset(
+    bert_tokenizer, roberta_tokenizer, make_tiny_model
+):
     assert make_tiny_model(bert_tokenizer, "bert", max_positions=128).max_sequence_length == 128
-    assert make_tiny_model(roberta_tokenizer, "roberta", max_positions=128).max_sequence_length == 128
+    assert (
+        make_tiny_model(roberta_tokenizer, "roberta", max_positions=128).max_sequence_length == 128
+    )
 
 
 def test_fp16_save_load_round_trip(tmp_path, bert_tokenizer, make_tiny_model, batch):
@@ -92,13 +96,23 @@ def test_full_precision_round_trip_is_exact(tmp_path, bert_tokenizer, make_tiny_
         assert torch.equal(model(**inputs).start_logits, loaded(**inputs).start_logits)
 
 
-def test_bundle_round_trip_with_tokenizer(tmp_path, bert_encoder, bert_tokenizer, make_tiny_model, short_examples):
+def test_bundle_round_trip_with_tokenizer(
+    tmp_path, bert_encoder, bert_tokenizer, make_tiny_model, short_examples
+):
     model = make_tiny_model(bert_tokenizer).eval()
-    meta = BundleMeta(encoder=bert_encoder.describe(), base_model="tiny", max_length=64, stride=16, null_threshold=1.5)
+    meta = BundleMeta(
+        encoder=bert_encoder.describe(),
+        base_model="tiny",
+        max_length=64,
+        stride=16,
+        null_threshold=1.5,
+    )
     save_bundle(model, bert_encoder, meta, tmp_path, dtype=torch.float16)
 
     bundle = load_bundle(tmp_path, device="cpu")
     assert isinstance(bundle, Bundle)
     assert bundle.meta.null_threshold == 1.5 and bundle.meta.max_length == 64
     assert bundle.device.type == "cpu"
-    assert bundle.encoder.count_tokens("Hà Nội là thủ đô") == bert_encoder.count_tokens("Hà Nội là thủ đô")
+    assert bundle.encoder.count_tokens("Hà Nội là thủ đô") == bert_encoder.count_tokens(
+        "Hà Nội là thủ đô"
+    )

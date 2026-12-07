@@ -51,7 +51,9 @@ class QAFeature:
     has_answer: bool = False
 
 
-def char_span_to_token_span(window: EncodedWindow, char_start: int, char_end: int) -> tuple[int, int] | None:
+def char_span_to_token_span(
+    window: EncodedWindow, char_start: int, char_end: int
+) -> tuple[int, int] | None:
     """Map a character span of the context to ``(start_token, end_token)`` in a window.
 
     Returns ``None`` when the span is not completely inside the window. Tokens that share the
@@ -113,7 +115,9 @@ class QAFeatureBuilder:
 
     # ------------------------------------------------------------------ public
 
-    def build_train_features(self, examples: Sequence[QAExample], log_every: int = 5000) -> list[QAFeature]:
+    def build_train_features(
+        self, examples: Sequence[QAExample], log_every: int = 5000
+    ) -> list[QAFeature]:
         """Windows with start/end labels. The first gold answer is the training target."""
         features: list[QAFeature] = []
         dropped_negatives = 0
@@ -142,7 +146,9 @@ class QAFeatureBuilder:
         )
         return features
 
-    def encode_example(self, example_index: int, example: QAExample, first_window_only: bool = False) -> list[QAFeature]:
+    def encode_example(
+        self, example_index: int, example: QAExample, first_window_only: bool = False
+    ) -> list[QAFeature]:
         """Windows without labels (inference)."""
         windows = self.encoder.encode_windows(
             example.question,
@@ -245,8 +251,14 @@ class QACollator:
         input_ids = torch.full((batch_size, padded_length), self.pad_token_id, dtype=torch.long)
         attention_mask = torch.zeros((batch_size, padded_length), dtype=torch.long)
         use_token_types = features[0].token_type_ids is not None
-        token_type_ids = torch.zeros((batch_size, padded_length), dtype=torch.long) if use_token_types else None
-        global_mask = torch.zeros((batch_size, padded_length), dtype=torch.long) if self.global_attention_on_question else None
+        token_type_ids = (
+            torch.zeros((batch_size, padded_length), dtype=torch.long) if use_token_types else None
+        )
+        global_mask = (
+            torch.zeros((batch_size, padded_length), dtype=torch.long)
+            if self.global_attention_on_question
+            else None
+        )
 
         for row, feature in enumerate(features):
             length = len(feature.input_ids)
@@ -266,6 +278,10 @@ class QACollator:
             batch["global_attention_mask"] = global_mask
 
         if features[0].start_position is not None:
-            batch["start_positions"] = torch.tensor([f.start_position for f in features], dtype=torch.long)
-            batch["end_positions"] = torch.tensor([f.end_position for f in features], dtype=torch.long)
+            batch["start_positions"] = torch.tensor(
+                [f.start_position for f in features], dtype=torch.long
+            )
+            batch["end_positions"] = torch.tensor(
+                [f.end_position for f in features], dtype=torch.long
+            )
         return batch

@@ -18,7 +18,14 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from extqa.config import DataSourceConfig, LongBuildConfig, TokenizerConfig, config_to_dict, load_config, resolve_data_root
+from extqa.config import (
+    DataSourceConfig,
+    LongBuildConfig,
+    TokenizerConfig,
+    config_to_dict,
+    load_config,
+    resolve_data_root,
+)
 from extqa.data.datasets import check_answer_offsets, load_examples, save_examples_jsonl
 from extqa.data.long_context import ViQuADLongBuilder
 from extqa.data.window_encoder import build_window_encoder
@@ -26,7 +33,9 @@ from extqa.utils.runtime import setup_console_logging
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--data-root")
@@ -53,7 +62,9 @@ def main() -> int:
 
     # Source questions are the answerable ones; distractors come from ALL paragraphs of the same
     # split, so no paragraph of another split (e.g. training articles) leaks into a test benchmark.
-    pool_source = DataSourceConfig(**{**config.source.__dict__, "answerable_only": False, "max_examples": None})
+    pool_source = DataSourceConfig(
+        **{**config.source.__dict__, "answerable_only": False, "max_examples": None}
+    )
     pool = load_examples(pool_source, data_root)
     questions = [e for e in load_examples(config.source, data_root) if not e.is_impossible]
     if config.max_questions is not None:
@@ -72,7 +83,10 @@ def main() -> int:
     built = builder.build(questions, pool=pool)
 
     # Independent verification of every offset (the builder also asserts while assembling).
-    bad = sum(check_answer_offsets(example, repair=False)[1].exact != len(example.answers) for example in built)
+    bad = sum(
+        check_answer_offsets(example, repair=False)[1].exact != len(example.answers)
+        for example in built
+    )
     if bad:
         raise SystemExit(f"{bad} examples have invalid answer offsets")
 
@@ -90,10 +104,14 @@ def main() -> int:
         "source_questions_used": builder.report.used_examples,
         "settings": config_to_dict(config),
         "report": builder.report.__dict__,
-        "per_setting": {f"{length}|{position}": n for (length, position), n in sorted(by_setting.items())},
+        "per_setting": {
+            f"{length}|{position}": n for (length, position), n in sorted(by_setting.items())
+        },
         "offsets_verified": True,
     }
-    (output_dir / f"manifest_{split}.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    (output_dir / f"manifest_{split}.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"Wrote {count} examples to {data_file}")
     print(json.dumps(manifest["report"], indent=2))
     return 0

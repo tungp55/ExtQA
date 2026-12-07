@@ -37,14 +37,19 @@ def test_very_long_sentence_is_shortened():
 def service(bert_encoder, bert_tokenizer, make_tiny_model):
     torch.manual_seed(0)
     meta = BundleMeta(encoder=bert_encoder.describe(), base_model="tiny", max_length=64, stride=16)
-    return QAService(Bundle(make_tiny_model(bert_tokenizer).eval(), bert_encoder, meta, torch.device("cpu")))
+    return QAService(
+        Bundle(make_tiny_model(bert_tokenizer).eval(), bert_encoder, meta, torch.device("cpu"))
+    )
 
 
 def test_service_returns_span_and_evidence(service, long_context):
     result = service.answer("Tỉnh nào trồng cà phê?", long_context, strategy="sliding_window")
     assert long_context[result.char_start : result.char_end] == result.text
     assert result.text in result.source_snippet
-    assert result.source_snippet[result.snippet_answer_start : result.snippet_answer_end] == result.text
+    assert (
+        result.source_snippet[result.snippet_answer_start : result.snippet_answer_end]
+        == result.text
+    )
     assert result.windows_read == result.windows_total > 1
 
 
@@ -67,16 +72,26 @@ def test_unknown_strategy_is_rejected(service):
         service.answer("Gì?", "Văn bản.", strategy="magic")
 
 
-def test_no_answer_threshold_is_applied_only_for_no_answer_models(service, bert_encoder, bert_tokenizer, make_tiny_model):
+def test_no_answer_threshold_is_applied_only_for_no_answer_models(
+    service, bert_encoder, bert_tokenizer, make_tiny_model
+):
     result = service.answer("Ai viết truyện Kiều?", "Nguyễn Du viết truyện Kiều.")
     assert result.text == result.best_text and not result.abstained
 
     meta = BundleMeta(
-        encoder=bert_encoder.describe(), base_model="tiny", max_length=64, stride=16,
-        use_no_answer=True, null_threshold=-1e9,  # always abstain
+        encoder=bert_encoder.describe(),
+        base_model="tiny",
+        max_length=64,
+        stride=16,
+        use_no_answer=True,
+        null_threshold=-1e9,  # always abstain
     )
-    abstaining = QAService(Bundle(make_tiny_model(bert_tokenizer).eval(), bert_encoder, meta, torch.device("cpu")))
+    abstaining = QAService(
+        Bundle(make_tiny_model(bert_tokenizer).eval(), bert_encoder, meta, torch.device("cpu"))
+    )
     result = abstaining.answer("Ai viết truyện Kiều?", "Nguyễn Du viết truyện Kiều.")
     assert result.text == "" and result.abstained and result.best_text != ""
-    forced = abstaining.answer("Ai viết truyện Kiều?", "Nguyễn Du viết truyện Kiều.", use_null_threshold=False)
+    forced = abstaining.answer(
+        "Ai viết truyện Kiều?", "Nguyễn Du viết truyện Kiều.", use_null_threshold=False
+    )
     assert forced.text == forced.best_text

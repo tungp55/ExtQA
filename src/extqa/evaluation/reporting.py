@@ -48,7 +48,9 @@ def results_table_markdown(results: Sequence[EvalResult]) -> str:
     return header + "\n".join(rows) + "\n"
 
 
-def breakdown_table_markdown(result: EvalResult, row_key: str, column_key: str, metric: str = "f1") -> str:
+def breakdown_table_markdown(
+    result: EvalResult, row_key: str, column_key: str, metric: str = "f1"
+) -> str:
     """Pivot a two-key breakdown into a Markdown table.
 
     Needs both keys to be listed in ``options.breakdown_by`` *and* a combined key; the
@@ -60,7 +62,10 @@ def breakdown_table_markdown(result: EvalResult, row_key: str, column_key: str, 
     rows = sorted({label.split("|")[0] for label in combined}, key=_natural)
     columns = sorted({label.split("|")[1] for label in combined}, key=_natural)
 
-    lines = [f"| {row_key} \\ {column_key} | " + " | ".join(columns) + " |", "|---" * (len(columns) + 1) + "|"]
+    lines = [
+        f"| {row_key} \\ {column_key} | " + " | ".join(columns) + " |",
+        "|---" * (len(columns) + 1) + "|",
+    ]
     for row in rows:
         cells = [_fmt(combined.get(f"{row}|{column}", {}).get(metric), 1) for column in columns]
         lines.append(f"| {row} | " + " | ".join(cells) + " |")
@@ -86,7 +91,9 @@ def plot_tradeoff(results: Sequence[EvalResult], path: Path, title: str = "F1 vs
         x = result.latency.get("p50_ms", 0.0)
         y = result.metrics.get("f1", 0.0)
         axis.scatter(x, y, s=50)
-        axis.annotate(result.strategy, (x, y), textcoords="offset points", xytext=(5, 4), fontsize=8)
+        axis.annotate(
+            result.strategy, (x, y), textcoords="offset points", xytext=(5, 4), fontsize=8
+        )
     axis.set_xlabel("P50 latency per question (ms)")
     axis.set_ylabel("F1")
     axis.set_title(title)

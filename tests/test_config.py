@@ -23,7 +23,9 @@ def test_loads_nested_sections_and_defaults(tmp_path):
         tmp_path / "c.yaml",
         {
             "run": {"name": "demo"},
-            "data": {"train": [{"dataset": "viquad2-v1", "split": "train", "answerable_only": True}]},
+            "data": {
+                "train": [{"dataset": "viquad2-v1", "split": "train", "answerable_only": True}]
+            },
             "training": {"epochs": 2, "learning_rate": "3e-5"},  # PyYAML reads 3e-5 as a string
         },
     )
@@ -49,7 +51,15 @@ def test_wrong_type_is_rejected():
 
 def test_overrides_are_parsed_with_yaml_types():
     raw = {"training": {"epochs": 3}}
-    apply_overrides(raw, ["training.epochs=1", "training.precision=fp16", "run.output_root=/tmp/x", "model.attn_implementation=null"])
+    apply_overrides(
+        raw,
+        [
+            "training.epochs=1",
+            "training.precision=fp16",
+            "run.output_root=/tmp/x",
+            "model.attn_implementation=null",
+        ],
+    )
     assert raw["training"] == {"epochs": 1, "precision": "fp16"}
     assert raw["run"]["output_root"] == "/tmp/x"
     assert raw["model"]["attn_implementation"] is None
@@ -65,7 +75,10 @@ def test_eval_config_with_strategies(tmp_path):
                 {"name": "e6", "kind": "truncation", "max_length": 512},
                 {"name": "e14", "kind": "retrieve", "top_k": 3},
             ],
-            "options": {"null_threshold": "tune", "breakdown_by": ["target_tokens|answer_position"]},
+            "options": {
+                "null_threshold": "tune",
+                "breakdown_by": ["target_tokens|answer_position"],
+            },
         },
     )
     config = load_config(path, EvalConfig)

@@ -1,0 +1,247 @@
+# BTL NLP: Hỏi đáp trích xuất tiếng Việt với ngữ cảnh dài
+
+Bài tập lớn môn Xử lý ngôn ngữ tự nhiên. Chủ đề: **fine-tune Transformer cho Extractive Question Answering**,
+bắt đầu từ đoạn văn ngắn (ViQuAD) rồi mở rộng sang tài liệu dài (VlogQA, ViQuAD-Long tự xây dựng).
+
+Phần *encoder* dùng mô hình pretrained của `transformers`. Phần còn lại (đầu dự đoán span, hàm loss, vòng lặp
+huấn luyện, hậu xử lý, metric, retrieval) viết bằng PyTorch thuần, **không dùng `Trainer` hay
+`AutoModelForQuestionAnswering`**, để giải thích được từng bước.
+
+## 1. Cấu trúc thư mục
+
+```text
+configs/            YAML cho từng thí nghiệm (train/, eval/, eda.yaml, build_viquad_long*.yaml)
+src/extqa/
+  config.py         đọc YAML thành dataclass, kiểm tra khóa sai, override --set a.b=c
+  data/
+    datasets.py       QAExample + loader ViQuAD2 (parquet), VlogQA/XQuAD/MLQA (SQuAD json), jsonl
+    splits.py         chia dev theo nhóm (title), tái lập theo seed
+    window_encoder.py WindowEncoder: question+context -> các cửa sổ, kèm offset ký tự (tokenizer fast)
+    phobert_adapter.py  PhoBERT: tách từ (pyvi) + tự tính offset (tokenizer chậm không có offset_mapping)
+    features.py       QAFeatureBuilder (nhãn start/end, stride), QACollator, công thức số cửa sổ
+    long_context.py   ViQuADLongBuilder: benchmark dài có kiểm soát (độ dài x vị trí đáp án)
+    analysis.py       thống kê cho EDA
+  models/span_qa.py   SpanQAModel = encoder + QAHead, loss, lưu/nạp safetensors
+  training/
+    trainer.py        QATrainer (AMP, tích lũy gradient, warmup tuyến tính, resume)
+    run_logger.py     RunLogger: thư mục run + train.log + metrics.jsonl + run.json + TensorBoard
+    checkpoint.py     giữ đúng 2 checkpoint: last (resume) và best
+  inference/
+    span_decoder.py   logits -> span tốt nhất, gộp nhiều cửa sổ, điểm null
+    retriever.py      BM25 (tự cài), DenseRetriever (tùy chọn)
+    pipeline.py       LongDocQAPipeline: truncation / sliding window / retrieve / oracle / full
+    bundle.py         thư mục mô hình hoàn chỉnh (trọng số + tokenizer + meta)
+    service.py        QAService dùng chung cho infer.py và demo.py
+  evaluation/
+    metrics.py        EM/F1 chuẩn hóa tiếng Việt, HasAns/NoAns, chọn ngưỡng no-answer
+    bootstrap.py      CI 95% (bootstrap) và bootstrap ghép cặp
+    evaluator.py      Recall@K, coverage, latency P50/P95, VRAM; DevEvaluator cho trainer
+    error_analysis.py phân loại lỗi (mất đáp án vs chọn sai span vs lệch biên)
+    reporting.py      bảng Markdown, biểu đồ F1-latency
+scripts/            eda.py train.py evaluate.py build_viquad_long.py export_model.py infer.py demo.py
+                    summarize_runs.py prepare_data_vm.sh
+tests/              pytest trên dữ liệu và tokenizer tổng hợp (không cần mạng, chạy CPU vài chục giây)
+```
+
+Dữ liệu (`data/`), các lần chạy (`runs/`) và checkpoint **không** nằm trong git (xem `.gitignore`).
+
+## 2. Cài đặt
+
+**Laptop (RTX 4060 hoặc CPU)**, chỉ cần để chạy thử và demo:
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install torch                      # bản CUDA phù hợp, hoặc bản CPU để chạy test
+pip install -r requirements.txt
+pip install -e . --no-deps
+pip install gradio                     # chỉ cho demo web
+pytest                                 # kiểm tra cài đặt
+```
+
+**Colab VM**: Python và torch có sẵn, chỉ cài thêm gói thiếu:
+
+```bash
+cd /content/work/projects/BTL_NLP
+pip install -r requirements.txt && pip install -e . --no-deps
+bash scripts/prepare_data_vm.sh        # Drive -> ổ VM, kiểm tra sha256, giải nén vào /content/work/data
+export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/BTL_NLP   # nơi ghi runs
+```
+
+`prepare_data_vm.sh` copy `data.tar` từ Drive sang **ổ của VM** (không qua máy của bạn), so sha256 với
+`data.tar.sha256`, rồi giải nén. Chạy lại thì bỏ qua dataset đã giải nén đúng bản.
+
+Đường dẫn dữ liệu và runs lấy theo thứ tự: tham số dòng lệnh (`--data-root`, `--output-root`) > biến môi trường
+(`EXTQA_DATA_ROOT`, `EXTQA_RUNS_ROOT`) > giá trị trong config (mặc định `/content/work/data` nếu tồn tại, ngược lại `./data`).
+
+## 3. Dữ liệu
+
+| Dataset | Định dạng | Cách dùng trong code |
+|---|---|---|
+| `viquad2-v1` | parquet HF (`train`, `validation`) | `train`/`dev` chia từ train **theo `title`** (không trùng bài), `test` = validation chính thức (split test gốc không có đáp án) |
+| `vlogqa-v1` | SQuAD json `train/dev/test.json` | transcript rất dài (trung bình ~3.100 từ) |
+| `xquad-vi-v1`, `mlqa-vi-v1` | SQuAD json | chỉ để test chéo dataset |
+| ViQuAD-Long | `jsonl` do `build_viquad_long.py` sinh ra | benchmark tổng hợp, có metadata độ dài và vị trí |
+
+Mọi nguồn được đưa về `QAExample(id, title, context, question, answers[(text, start)], is_impossible, extra)`.
+Khi nạp, `answer_start` được kiểm tra: lệch thì sửa về lần xuất hiện gần nhất của đáp án, không tìm thấy thì bỏ.
+Số liệu kiểm tra này nằm trong log và trong báo cáo EDA.
+
+## 4. Chạy thí nghiệm
+
+Mỗi lệnh tạo một thư mục `runs/YYYYMMDD-HHMMSS-<tên>/` mới (mục 5). Các cờ chung: `--output-root`, `--data-root`,
+`--set khóa=giá_trị` (ví dụ `--set training.epochs=1`, `--set data.train.0.max_examples=500` để chạy thử nhanh).
+
+| Nội dung (đề cương) | Lệnh |
+|---|---|
+| **Lab 1 EDA**: độ dài theo tokenizer, vị trí đáp án, tỉ lệ impossible, kiểm tra offset | `python scripts/eda.py --config configs/eda.yaml` |
+| **B / E1** mBERT | `python scripts/train.py --config configs/train/b_viquad_mbert.yaml` |
+| **B / E2** XLM-R base (backbone chính) | `python scripts/train.py --config configs/train/b_viquad_xlmr_base.yaml` |
+| **B / E3** PhoBERT (cần `pyvi`) | `python scripts/train.py --config configs/train/b_viquad_phobert.yaml` |
+| mmBERT (encoder dài), XLM-R large (tùy chọn) | `configs/train/b_viquad_mmbert.yaml`, `b_viquad_xlmr_large.yaml` |
+| **VlogQA** fine-tune trực tiếp (thay cho ViNewsQA, xem mục 8) | `configs/train/vlogqa_xlmr_base.yaml` |
+| **D / Lab 7** ViQuAD 2.0 có câu không trả lời | `configs/train/d_viquad2_xlmr_base_noans.yaml`, rồi `configs/eval/d_no_answer.yaml` |
+| **Lab 3** sinh ViQuAD-Long | `python scripts/build_viquad_long.py --config configs/build_viquad_long.yaml` (thêm `build_viquad_long_hard.yaml` cho hard negative) |
+| **Lab 4 / E6-E11** truncation, overlap 0/64/128/256, 256/128 | `python scripts/evaluate.py --config configs/eval/c_window_ablation.yaml --ckpt <run>/checkpoints/best` |
+| **Lab 5 / E12-E17** exhaustive, BM25 top-1/3/5, dense, oracle | `python scripts/evaluate.py --config configs/eval/c_retrieval.yaml --ckpt ...` |
+| Đọc nguyên tài liệu bằng encoder dài (mmBERT 2k/4k/8k) | `configs/eval/c_long_encoder.yaml` |
+| **Lab 6 / E19-E22** Longformer 512...4096 | `configs/train/lab6_longformer_4096.yaml --set features.max_length=1024`... (cần ViQuAD-Long train/dev) |
+| Test chéo ViQuAD -> XQuAD-vi, MLQA-vi, VlogQA | `python scripts/evaluate.py --config configs/eval/cross_dataset.yaml --ckpt ...` |
+| Latency / VRAM | `configs/eval/latency.yaml` (mỗi lần một câu hỏi, có warm-up) |
+| Tổng hợp nhiều run (mean ± std qua seed 42, 123, 2026), vẽ đường loss/F1 | `python scripts/summarize_runs.py runs/*-b_viquad_xlmr_base --plot` |
+
+Ghi chú:
+
+* **Cùng một checkpoint** cho mọi chiến lược ở Lab 4-5, nên chênh lệch chỉ đến từ cách xử lý văn bản dài.
+* Lab 4 dùng bootstrap theo bài (`bootstrap_by: title`) vì nhiều câu hỏi chung một tài liệu; log in
+  `F1(A) - F1(B) = +x [CI 95%]` so với `baseline`.
+* GPU T4 hết VRAM: `--set training.batch_size=8 --set training.grad_accum_steps=2` (giữ batch hiệu dụng 16).
+  `precision: auto` chọn bf16 (L4/A100/RTX 40xx) hoặc fp16 (T4).
+* Chạy dài trên VM: `nohup python scripts/train.py ... > train.out 2>&1 &`, theo dõi bằng `tail -f runs/*/train.log`.
+
+### Resume khi VM bị thu hồi
+
+Cuối mỗi epoch (và mỗi `save_every_steps` nếu đặt) trainer ghi `checkpoints/last/training_state.pt`
+(model, optimizer, scheduler, scaler, bước, RNG), ghi file tạm rồi đổi tên nên không bao giờ hỏng giữa chừng.
+Chỉ giữ **một** `last` và **một** `best`. Tiếp tục:
+
+```bash
+python scripts/train.py --resume /content/drive/.../runs/BTL_NLP/20261207-101500-b_viquad_xlmr_base
+```
+
+Run giữ nguyên config ban đầu (nên không cho `--set` khi `--resume`). Log được ghi nối tiếp, `run.json` thêm mục
+`resumes`. Test tự động kiểm tra: chạy dừng giữa epoch rồi resume cho ra đúng trọng số như chạy liền.
+
+## 5. Một run trông như thế nào (bằng chứng huấn luyện)
+
+```text
+runs/20261207-101500-b_viquad_xlmr_base/
+  train.log        timestamp | mức log | epoch, step, loss, lr, grad_norm, samples/s, tokens/s, VRAM, elapsed, ETA
+  metrics.jsonl    mỗi dòng một bản ghi JSON (train: loss/lr/throughput; dev, test/*: EM, F1, ...)
+  config.yaml      cấu hình đã giải quyết đầy đủ
+  run.json         git commit (và dirty), GPU, python/torch/cuda, pip freeze, giờ bắt đầu/kết thúc, resumes
+  nvidia-smi.txt   trạng thái GPU lúc bắt đầu, resume, kết thúc
+  tensorboard/     tensorboard --logdir runs
+  checkpoints/last/training_state.pt     để resume
+  checkpoints/best/                      bundle fp32 của epoch có dev F1 cao nhất
+  export/                                bundle fp16 (safetensors + tokenizer + meta) để mang đi
+  train_summary.json, test_metrics.json  kết quả cuối
+```
+
+Dòng log mẫu:
+
+```text
+2026-12-07 10:21:33 | INFO    | epoch 1/3 | step 100/5340 (1.9%) | loss 2.3412 | lr 1.87e-05 | grad_norm 4.10 | 38.2 samples/s 9812 tok/s | VRAM 6.12/15.0 GB (peak 6.80) | elapsed 00:04:21 | ETA 03:48:02
+```
+
+Đánh giá (`scripts/evaluate.py`) tạo run riêng với `results.md` (bảng EM, F1, CI, HasAns/NoAns, coverage, Recall@K,
+số chunk, P50/P95, câu hỏi/giây, VRAM), `results.json`, `predictions/*.jsonl`, `errors/*.json`, `tradeoff_*.png`.
+
+## 6. Mang mô hình về laptop
+
+```bash
+# trên VM hoặc laptop: export đã có sẵn trong run, hoặc export lại từ best
+python scripts/export_model.py --ckpt runs/<run>/checkpoints/best --out export/xlmr_base_viquad
+
+# laptop: không cần dữ liệu, không cần tải trọng số pretrained (kiến trúc nằm trong config.json)
+python scripts/infer.py --ckpt export/xlmr_base_viquad --question "Thủ đô của Việt Nam là gì?" \
+    --context-file tai_lieu.txt --strategy sliding_window
+python scripts/demo.py --ckpt export/xlmr_base_viquad          # Gradio: nhập câu hỏi + văn bản, xem đáp án và đoạn nguồn
+```
+
+`--strategy`: `truncation`, `sliding_window`, `bm25_top_k` (kèm `--top-k`), `full` (cửa sổ dài nhất mô hình cho phép).
+`--max-length` và `--stride` mặc định theo giá trị lúc train. Model PhoBERT cần `pip install pyvi` trên laptop.
+Bundle fp16 của XLM-R base khoảng 0,55 GB, chạy được trên RTX 4060 8 GB và trên CPU (chậm hơn).
+
+## 7. Giải thích hệ thống (để trình bày)
+
+**Mô hình** (`models/span_qa.py`). `H = Encoder(question, context)`; với mỗi token `i`:
+`z_start_i = W_s·h_i + b_s`, `z_end_i = W_e·h_i + b_e` (một `Linear(hidden, 2)`).
+`loss = [CE(z_start, vị trí đầu) + CE(z_end, vị trí cuối)] / 2`, softmax trên trục chuỗi; token padding bị che.
+Nhãn là chỉ số token đầu/cuối của đáp án, hoặc **chỉ số 0 (CLS)** nếu đáp án không nằm trọn trong cửa sổ hoặc câu hỏi
+không có đáp án. Đây là cách ViQuAD 2.0 được xử lý: `S_null = z_start[CLS] + z_end[CLS]`.
+
+**Cửa sổ và offset** (`data/window_encoder.py`, `data/features.py`). Tokenizer fast cắt `[CLS] câu hỏi [SEP] ngữ cảnh`
+thành các cửa sổ với `stride` = số token ngữ cảnh **chồng lấn** (không phải bước nhảy). Mỗi token giữ offset ký tự trong
+ngữ cảnh gốc; câu hỏi và token đặc biệt có offset `(-1, -1)`. Số cửa sổ khớp công thức của đề cương
+`N = max(1, ceil((L - W) / (W - O)) + 1)` (có test). Nhãn: ký tự đáp án -> token (`searchsorted` trên offset).
+
+**PhoBERT** (`data/phobert_adapter.py`). Tokenizer của PhoBERT chậm, không có `offset_mapping` và đòi văn bản đã
+tách từ. Adapter: tách từ bằng segmenter cắm-được (`pyvi`, `whitespace` hoặc `module:hàm`), khớp từng từ về vị trí ký tự
+gốc (`_` trong từ ghép tương ứng khoảng trắng), BPE từng từ, mọi sub-token thừa hưởng span của từ. Hệ quả cần nêu trong
+báo cáo: nhãn và đáp án dự đoán **bám theo ranh giới từ**; nếu đáp án vàng bắt đầu giữa một từ ghép (ví dụ "Nam" trong
+"Việt_Nam") thì span mở rộng ra cả từ. Nếu đầu ra segmenter không khớp văn bản, ngữ cảnh đó rơi về tách theo khoảng trắng
+(đếm ở `fallback_contexts`).
+
+**Giải mã** (`inference/span_decoder.py`). Điểm span `S(i, j) = z_start[i] + z_end[j]`, `i <= j`, độ dài <= 64 token, chỉ
+xét token ngữ cảnh; ánh xạ về ký tự gốc, cắt khoảng trắng đầu/cuối; gộp ứng viên trùng span giữa các cửa sổ chồng lấn.
+Null score của tài liệu = **min** `S_null` qua các cửa sổ. Trả lời "không có đáp án" nếu `S_null - S_best > τ`;
+`τ` được chọn trên dev (quét mọi ngưỡng trong một lượt sắp xếp) và lưu cùng checkpoint.
+
+**Chiến lược văn bản dài** (`inference/pipeline.py`): `truncation` (cửa sổ đầu), `sliding_window` (mọi cửa sổ),
+`retrieve` (xếp hạng cửa sổ bằng BM25 hoặc dense, đọc top-K), `oracle` (cửa sổ chứa đáp án vàng, chỉ để chẩn đoán),
+`full` (một cửa sổ rất dài cho encoder dài). Mỗi dự đoán lưu: số cửa sổ đã đọc, đáp án vàng có nằm trong các cửa sổ đã đọc
+không (**coverage**), thứ hạng của cửa sổ chứa đáp án (**Recall@K**), thời gian từng giai đoạn.
+
+**ViQuAD-Long** (`data/long_context.py`). Giữ nguyên câu hỏi, đáp án và đoạn bằng chứng; thêm đoạn gây nhiễu từ **bài khác**
+(`random` hoặc `hard` = BM25 gần chủ đề), loại mọi đoạn chứa chuỗi đáp án, đến 512/1k/2k/4k token; đoạn vàng ở đầu/giữa/cuối.
+Cùng bộ câu hỏi ở mọi mức; với mỗi câu hỏi và mỗi độ dài, 3 vị trí dùng **cùng** dãy distractor (chỉ vị trí đoạn vàng đổi);
+seed cố định; `answer_start` được dịch và kiểm tra từng ví dụ. Distractor chỉ lấy từ cùng split.
+
+**Metric** (`evaluation/metrics.py`). Chuẩn hóa: NFC, chữ thường, bỏ dấu câu và ký hiệu, dấu gạch ngang thành khoảng trắng,
+**giữ dấu thanh**; F1 theo âm tiết với giao đa tập; lấy điểm cao nhất trên các đáp án vàng; câu không trả lời đúng khi dự đoán
+rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Bootstrap 95% CI, bootstrap ghép cặp cho chênh lệch F1.
+
+**Phân loại lỗi** (`evaluation/error_analysis.py`): `correct`, `answer_not_read` (mất đáp án do cắt/retrieval/biên cửa sổ),
+`wrong_span`, `boundary_too_long/short`, `partial_overlap`, `false_no_answer`, `false_answer`.
+
+## 8. Giới hạn và điểm khác đề cương (nên nêu trong báo cáo)
+
+* **ViNewsQA không có** trong dữ liệu đã chuẩn bị, nên E4 và E5 của đề cương chưa làm được. Thay bằng fine-tune trực tiếp
+  VlogQA và test chéo ViQuAD -> XQuAD-vi / MLQA-vi / VlogQA.
+* Dữ liệu là **ViQuAD 2.0**; thí nghiệm B lọc câu có đáp án để so sánh với ViQuAD 1.0.
+* **Shared Normalization** (giai đoạn 4, tùy chọn) chưa cài: cần batch theo câu hỏi và softmax chung trên nhóm cửa sổ.
+  Hiện chỉ có cách đóng góp tương đương ở mức huấn luyện: cửa sổ không chứa đáp án có nhãn CLS và
+  `features.negative_keep_prob` để cân bằng.
+* PhoBERT: span bám ranh giới từ (xem mục 7); pyvi chậm (vài phút cho vài nghìn ngữ cảnh), ngữ cảnh được cache theo
+  từng ngữ cảnh nên các câu hỏi chung ngữ cảnh chỉ tách từ một lần.
+* Longformer / mmBERT cho đầu vào dài cần `gradient_checkpointing` và batch nhỏ; chưa chạy thử trên GPU thật. Cấu hình
+  hyperparameter là điểm xuất phát, chưa tinh chỉnh.
+* Đo latency chỉ có nghĩa khi cùng phần cứng, `latency_mode: true` (mỗi lần một câu hỏi, có warm-up).
+
+## 9. Kiểm thử
+
+```bash
+pytest                      # 169 test, không cần mạng (cần gradio mới chạy test demo)
+pytest -m network           # thêm 9 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT) và model nhỏ từ Hub
+```
+
+Các test chính: round-trip offset cho tokenizer fast và adapter PhoBERT, số cửa sổ khớp công thức, giải mã nhiều cửa sổ
+chồng lấn, metric, bootstrap, ViQuAD-Long (offset, độ dài, vị trí, tính tất định), resume cho kết quả giống chạy liền,
+và chạy thật các script `eda -> build_viquad_long -> train -> export -> evaluate -> infer` trên dữ liệu tổng hợp.
+
+## 10. Checklist ngày thi (2027-01-04)
+
+1. Mang theo thư mục `export/<model>` (fp16) và các thư mục `runs/<...>` của lần train chính
+   (`train.log`, `metrics.jsonl`, `run.json`, `nvidia-smi.txt`, `tensorboard/`).
+2. Trên laptop: `python scripts/infer.py ...` và `python scripts/demo.py ...` chạy được khi không có mạng.
+3. Chuẩn bị giải thích: sơ đồ ở mục 7, bảng kết quả từ `results.md`, ví dụ lỗi từ `errors/*.json`.

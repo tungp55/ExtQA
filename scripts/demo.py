@@ -32,12 +32,16 @@ def build_interface(service: QAService):
     import gradio as gr
 
     def answer(question, context_text, context_file, strategy, max_length, stride, top_k):
-        context = Path(context_file).read_text(encoding="utf-8") if context_file else (context_text or "")
+        context = (
+            Path(context_file).read_text(encoding="utf-8") if context_file else (context_text or "")
+        )
         if not question.strip() or not context.strip():
             return "Hãy nhập câu hỏi và văn bản.", [], ""
 
         result = service.answer(
-            question, context, strategy=strategy,
+            question,
+            context,
+            strategy=strategy,
             max_length=int(max_length) if max_length else None,
             stride=int(stride) if stride is not None else None,
             top_k=int(top_k),
@@ -46,7 +50,11 @@ def build_interface(service: QAService):
 
         snippet = result.source_snippet
         start, end = result.snippet_answer_start, result.snippet_answer_end
-        highlighted = [(snippet[:start], None), (snippet[start:end], "đáp án"), (snippet[end:], None)] if snippet else []
+        highlighted = (
+            [(snippet[:start], None), (snippet[start:end], "đáp án"), (snippet[end:], None)]
+            if snippet
+            else []
+        )
 
         details = (
             f"Chiến lược: **{result.strategy}** | đọc **{result.windows_read}/{result.windows_total}** cửa sổ | "
@@ -63,16 +71,26 @@ def build_interface(service: QAService):
             with gr.Column():
                 question = gr.Textbox(label="Câu hỏi", value=SAMPLE_QUESTION)
                 context_text = gr.Textbox(label="Văn bản", value=SAMPLE_CONTEXT, lines=10)
-                context_file = gr.File(label="...hoặc tải lên tệp .txt", file_types=[".txt"], type="filepath")
-                strategy = gr.Dropdown(sorted(STRATEGIES), value="sliding_window", label="Chiến lược xử lý văn bản dài")
+                context_file = gr.File(
+                    label="...hoặc tải lên tệp .txt", file_types=[".txt"], type="filepath"
+                )
+                strategy = gr.Dropdown(
+                    sorted(STRATEGIES), value="sliding_window", label="Chiến lược xử lý văn bản dài"
+                )
                 with gr.Accordion("Tham số cửa sổ", open=False):
-                    max_length = gr.Number(value=meta.max_length, label="max_length (token)", precision=0)
-                    stride = gr.Number(value=meta.stride, label="stride / overlap (token)", precision=0)
+                    max_length = gr.Number(
+                        value=meta.max_length, label="max_length (token)", precision=0
+                    )
+                    stride = gr.Number(
+                        value=meta.stride, label="stride / overlap (token)", precision=0
+                    )
                     top_k = gr.Slider(1, 10, value=3, step=1, label="top-k (chỉ cho bm25_top_k)")
                 run = gr.Button("Trả lời", variant="primary")
             with gr.Column():
                 answer_box = gr.Textbox(label="Câu trả lời", lines=2)
-                source_box = gr.HighlightedText(label="Đoạn nguồn", combine_adjacent=True, show_legend=False)
+                source_box = gr.HighlightedText(
+                    label="Đoạn nguồn", combine_adjacent=True, show_legend=False
+                )
                 info_box = gr.Markdown()
 
         inputs = [question, context_text, context_file, strategy, max_length, stride, top_k]
@@ -82,7 +100,9 @@ def build_interface(service: QAService):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--ckpt", type=Path, required=True, help="exported bundle folder")
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda")
     parser.add_argument("--port", type=int, default=7860)

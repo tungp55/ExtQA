@@ -51,7 +51,9 @@ def test_viquad2_splits_are_grouped_by_title(tmp_path):
 
 def test_answerable_only_and_max_examples(tmp_path):
     write_viquad_parquet(tmp_path, "validation", ["a", "b"])
-    answerable = load_examples(DataSourceConfig("viquad2-v1", "test", answerable_only=True), tmp_path)
+    answerable = load_examples(
+        DataSourceConfig("viquad2-v1", "test", answerable_only=True), tmp_path
+    )
     assert answerable and not any(e.is_impossible for e in answerable)
     limited = load_examples(DataSourceConfig("viquad2-v1", "test", max_examples=2), tmp_path)
     assert len(limited) == 2
@@ -98,7 +100,11 @@ def test_parse_squad_json_is_defensive():
                     {
                         "context": "Hà Nội là thủ đô.",
                         "qas": [
-                            {"id": "1", "question": "Gì?", "answers": [{"text": "Hà Nội", "answer_start": 0}, {"text": "x"}]},
+                            {
+                                "id": "1",
+                                "question": "Gì?",
+                                "answers": [{"text": "Hà Nội", "answer_start": 0}, {"text": "x"}],
+                            },
                             {"id": "2", "question": "Không có đáp án?", "answers": []},
                             {"id": "3", "question": "Thiếu khóa?"},
                         ],
@@ -118,7 +124,9 @@ def test_parse_squad_json_is_defensive():
 def test_offset_check_and_repair():
     context = "Hà Nội là thủ đô. Hà Nội đông dân."
     ok = QAExample("1", "t", context, "q", [Answer("thủ đô", context.index("thủ đô"))])
-    shifted = QAExample("2", "t", context, "q", [Answer("Hà Nội", 12)])  # wrong start, text occurs twice
+    shifted = QAExample(
+        "2", "t", context, "q", [Answer("Hà Nội", 12)]
+    )  # wrong start, text occurs twice
     missing = QAExample("3", "t", context, "q", [Answer("không có", 3)])
 
     _, report_ok = check_answer_offsets(ok)
@@ -136,7 +144,9 @@ def test_offset_check_and_repair():
 
 def test_jsonl_round_trip_keeps_extra(tmp_path):
     examples = [
-        QAExample("1", "t", "ngữ cảnh", "câu hỏi", [Answer("ngữ", 0)], extra={"target_tokens": 512}),
+        QAExample(
+            "1", "t", "ngữ cảnh", "câu hỏi", [Answer("ngữ", 0)], extra={"target_tokens": 512}
+        ),
         QAExample("2", "t", "ngữ cảnh", "không trả lời", [], is_impossible=True),
     ]
     path = tmp_path / "x.jsonl"

@@ -17,7 +17,9 @@ for word in CONTEXT.split():
 SPANS = list(WORDS.values())
 
 
-def make_window(index, token_spans, scores_start, scores_end, cls_start=0.0, cls_end=0.0, lead=1, tail=1):
+def make_window(
+    index, token_spans, scores_start, scores_end, cls_start=0.0, cls_end=0.0, lead=1, tail=1
+):
     """Window with `lead` non-context tokens (index 0 = CLS), context tokens, `tail` specials."""
     n = lead + len(token_spans) + tail
     offsets = np.full((n, 2), NO_OFFSET, dtype=np.int64)
@@ -86,8 +88,12 @@ def test_best_span_can_come_from_a_later_window():
 
 
 def test_null_score_is_minimum_over_windows():
-    w0 = make_window(0, SPANS[0:4], [3, 0, 0, 0], [3, 0, 0, 0], cls_start=5.0, cls_end=5.0)  # null 10
-    w1 = make_window(1, SPANS[4:8], [3, 0, 0, 0], [3, 0, 0, 0], cls_start=-1.0, cls_end=-2.0)  # null -3
+    w0 = make_window(
+        0, SPANS[0:4], [3, 0, 0, 0], [3, 0, 0, 0], cls_start=5.0, cls_end=5.0
+    )  # null 10
+    w1 = make_window(
+        1, SPANS[4:8], [3, 0, 0, 0], [3, 0, 0, 0], cls_start=-1.0, cls_end=-2.0
+    )  # null -3
     answer = SpanDecoder().decode(CONTEXT, [w0, w1])
     assert answer.null_score == pytest.approx(-3.0)
     assert answer.null_diff == pytest.approx(-3.0 - 6.0)  # S_null - S_best

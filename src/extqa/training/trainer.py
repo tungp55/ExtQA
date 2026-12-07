@@ -172,7 +172,10 @@ class QATrainer:
             self.progress.elapsed_seconds = self._elapsed()
             self._end_of_epoch(epoch)
 
-            if self.config.max_steps is not None and self.progress.global_step >= self.config.max_steps:
+            if (
+                self.config.max_steps is not None
+                and self.progress.global_step >= self.config.max_steps
+            ):
                 stop_requested = True
                 break
 
@@ -211,8 +214,17 @@ class QATrainer:
             100 * cfg.warmup_ratio,
             cfg.weight_decay,
         )
-        precision = "fp32" if self.autocast_dtype is None else str(self.autocast_dtype).replace("torch.", "")
-        self.logger.info("Device: %s | precision: %s | gradient checkpointing: %s", self.device, precision, cfg.gradient_checkpointing)
+        precision = (
+            "fp32"
+            if self.autocast_dtype is None
+            else str(self.autocast_dtype).replace("torch.", "")
+        )
+        self.logger.info(
+            "Device: %s | precision: %s | gradient checkpointing: %s",
+            self.device,
+            precision,
+            cfg.gradient_checkpointing,
+        )
 
     # ------------------------------------------------------------------ one epoch
 
@@ -261,13 +273,17 @@ class QATrainer:
                 return False
         return True
 
-    def _forward_backward(self, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+    def _forward_backward(
+        self, batch: dict[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """One micro-batch: forward under autocast, scaled backward. Returns (loss, token count)."""
         batch = {name: tensor.to(self.device, non_blocking=True) for name, tensor in batch.items()}
         tokens = batch["attention_mask"].sum()
 
         use_autocast = self.autocast_dtype is not None
-        with torch.autocast(device_type=self.device.type, dtype=self.autocast_dtype, enabled=use_autocast):
+        with torch.autocast(
+            device_type=self.device.type, dtype=self.autocast_dtype, enabled=use_autocast
+        ):
             output = self.model(**batch)
 
         loss = output.loss
@@ -277,7 +293,9 @@ class QATrainer:
     def _optimizer_step(self) -> torch.Tensor:
         """Unscale, clip, step the optimizer and the LR schedule. Returns the gradient norm."""
         self.scaler.unscale_(self.optimizer)
-        grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.max_grad_norm)
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            self.model.parameters(), self.config.max_grad_norm
+        )
         self.scaler.step(self.optimizer)
         self.scaler.update()
         self.scheduler.step()
@@ -286,14 +304,20 @@ class QATrainer:
 
     # ------------------------------------------------------------------ logging
 
-    def _log_step(self, epoch: int, step: int, interval: "_IntervalStats", grad_norm: torch.Tensor) -> None:
+    def _log_step(
+        self, epoch: int, step: int, interval: "_IntervalStats", grad_norm: torch.Tensor
+    ) -> None:
         stats = interval.summarize()
         if not math.isfinite(stats["loss"]):
-            raise FloatingPointError(f"Loss became {stats['loss']} at step {step}; lower the learning rate")
+            raise FloatingPointError(
+                f"Loss became {stats['loss']} at step {step}; lower the learning rate"
+            )
 
         learning_rate = self.scheduler.get_last_lr()[0]
         elapsed = self._elapsed()
-        seconds_per_step = stats["seconds"] / max(1, stats["micro_batches"] / self.config.grad_accum_steps)
+        seconds_per_step = stats["seconds"] / max(
+            1, stats["micro_batches"] / self.config.grad_accum_steps
+        )
         eta = (self.total_steps - step) * seconds_per_step
         memory = gpu_memory_gb(self.device)
 
@@ -371,11 +395,19 @@ class QATrainer:
             if self.on_new_best is not None:
                 self.on_new_best(self.model, metrics)
         else:
-            self.logger.info("Dev %s = %.4f (best so far %.4f at epoch %s)", key, value, best, self.progress.best_epoch)
+            self.logger.info(
+                "Dev %s = %.4f (best so far %.4f at epoch %s)",
+                key,
+                value,
+                best,
+                self.progress.best_epoch,
+            )
 
     def _save_last(self) -> None:
         self.progress.elapsed_seconds = self._elapsed()
-        self.checkpoints.save_last(self.model, self.optimizer, self.scheduler, self.scaler, self.progress)
+        self.checkpoints.save_last(
+            self.model, self.optimizer, self.scheduler, self.scaler, self.progress
+        )
 
 
 class _IntervalStats:

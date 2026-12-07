@@ -70,6 +70,8 @@ def setup_console_logging(level: int = logging.INFO) -> None:
     if any(isinstance(h, logging.StreamHandler) for h in package_logger.handlers):
         return
     handler = logging.StreamHandler()
-    handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-7s | %(message)s", "%Y-%m-%d %H:%M:%S"))
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s | %(levelname)-7s | %(message)s", "%Y-%m-%d %H:%M:%S")
+    )
     package_logger.addHandler(handler)
     package_logger.setLevel(level)

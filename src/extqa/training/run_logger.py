@@ -62,7 +62,10 @@ def pip_freeze() -> list[str]:
         for distribution in metadata.distributions()
         if distribution.metadata["Name"]
     }
-    return [f"{name}=={version}" for name, version in sorted(packages.items(), key=lambda kv: kv[0].lower())]
+    return [
+        f"{name}=={version}"
+        for name, version in sorted(packages.items(), key=lambda kv: kv[0].lower())
+    ]
 
 
 def format_duration(seconds: float) -> str:
@@ -152,7 +155,12 @@ class RunLogger:
     def log_eval(self, split: str, step: int, metrics: dict[str, Any]) -> None:
         """Record evaluation metrics (``split`` is e.g. ``dev`` or ``test/xquad``)."""
         self._write_metric({"split": split, "step": step, **metrics})
-        self.info("EVAL %s | step %d | %s", split, step, json.dumps(metrics, ensure_ascii=False, default=float))
+        self.info(
+            "EVAL %s | step %d | %s",
+            split,
+            step,
+            json.dumps(metrics, ensure_ascii=False, default=float),
+        )
         if self._tensorboard is not None:
             for key, value in metrics.items():
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -162,7 +170,9 @@ class RunLogger:
         """Write an auxiliary JSON result file into the run folder."""
         path = self.run_dir / filename
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=float), encoding="utf-8")
+        path.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False, default=float), encoding="utf-8"
+        )
         return path
 
     # ------------------------------------------------------------------ lifecycle
@@ -172,7 +182,9 @@ class RunLogger:
         info = self._read_run_json()
         info["end_time"] = datetime.now().isoformat(timespec="seconds")
         info["status"] = status
-        info["duration_seconds"] = round(time.time() - self._started_at + info.get("duration_seconds", 0.0), 1)
+        info["duration_seconds"] = round(
+            time.time() - self._started_at + info.get("duration_seconds", 0.0), 1
+        )
         if extra:
             info.setdefault("summary", {}).update(extra)
         self._save_run_json(info)
@@ -243,7 +255,11 @@ class RunLogger:
 
         commit = _run_command(["git", "rev-parse", "HEAD"], cwd=self.repo_dir)
         dirty = _run_command(["git", "status", "--porcelain"], cwd=self.repo_dir)
-        config_text = json.dumps(config_to_dict(config), sort_keys=True, default=str) if config is not None else ""
+        config_text = (
+            json.dumps(config_to_dict(config), sort_keys=True, default=str)
+            if config is not None
+            else ""
+        )
 
         info = {
             "run_id": self.run_id,
@@ -256,7 +272,9 @@ class RunLogger:
             "command": sys.argv,
             "git_commit": commit.strip() if commit else None,
             "git_dirty": bool(dirty.strip()) if dirty is not None else None,
-            "config_hash": hashlib.sha256(config_text.encode()).hexdigest()[:16] if config_text else None,
+            "config_hash": hashlib.sha256(config_text.encode()).hexdigest()[:16]
+            if config_text
+            else None,
             "python": sys.version.split()[0],
             "platform": platform.platform(),
             "torch": torch.__version__,

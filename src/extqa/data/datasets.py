@@ -275,7 +275,9 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
                 )
 
     if skipped_answers:
-        logger.warning("%s: skipped %d answers without text/answer_start", dataset_name, skipped_answers)
+        logger.warning(
+            "%s: skipped %d answers without text/answer_start", dataset_name, skipped_answers
+        )
     return examples
 
 
@@ -359,7 +361,9 @@ class ViQuAD2Loader(QADatasetLoader):
             texts = _to_list(answers_cell.get("text"))
             starts = _to_list(answers_cell.get("answer_start"))
             is_impossible = bool(row.get("is_impossible", len(texts) == 0))
-            answers = [] if is_impossible else [Answer(str(t), int(s)) for t, s in zip(texts, starts)]
+            answers = (
+                [] if is_impossible else [Answer(str(t), int(s)) for t, s in zip(texts, starts)]
+            )
 
             examples.append(
                 QAExample(
@@ -415,7 +419,9 @@ def load_examples_jsonl(path: Path) -> list[QAExample]:
 # --------------------------------------------------------------------------- #
 
 
-def load_examples(source: DataSourceConfig, data_root: Path, repair_offsets: bool = True) -> list[QAExample]:
+def load_examples(
+    source: DataSourceConfig, data_root: Path, repair_offsets: bool = True
+) -> list[QAExample]:
     """Load one configured data source.
 
     Applies, in order: offset check/repair, ``answerable_only`` and ``max_examples``.
@@ -428,7 +434,9 @@ def load_examples(source: DataSourceConfig, data_root: Path, repair_offsets: boo
     else:
         key = loader_key(source.dataset)
         if key not in LOADERS:
-            raise ValueError(f"Unknown dataset {source.dataset!r}. Known: {sorted(LOADERS)} or 'jsonl'")
+            raise ValueError(
+                f"Unknown dataset {source.dataset!r}. Known: {sorted(LOADERS)} or 'jsonl'"
+            )
         loader = LOADERS[key](data_root / source.dataset, **source.options)
         examples = loader.load(source.split)
 

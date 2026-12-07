@@ -25,7 +25,9 @@ REPO = Path(__file__).resolve().parents[1]
 def run_script(name: str, *args: str, timeout: int = 600) -> subprocess.CompletedProcess:
     command = [sys.executable, str(REPO / "scripts" / name), *map(str, args)]
     completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=REPO)
-    assert completed.returncode == 0, f"{name} failed:\n{completed.stdout[-3000:]}\n{completed.stderr[-3000:]}"
+    assert completed.returncode == 0, (
+        f"{name} failed:\n{completed.stdout[-3000:]}\n{completed.stderr[-3000:]}"
+    )
     return completed
 
 
@@ -54,8 +56,14 @@ def workspace(tmp_path_factory, bert_tokenizer):
     # Tiny "pretrained" encoder + tokenizer in Hugging Face format.
     model_dir = root / "tiny-bert"
     config = BertConfig(
-        vocab_size=len(bert_tokenizer), hidden_size=32, num_hidden_layers=2, num_attention_heads=2,
-        intermediate_size=64, max_position_embeddings=256, type_vocab_size=2, pad_token_id=bert_tokenizer.pad_token_id,
+        vocab_size=len(bert_tokenizer),
+        hidden_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        intermediate_size=64,
+        max_position_embeddings=256,
+        type_vocab_size=2,
+        pad_token_id=bert_tokenizer.pad_token_id,
     )
     BertModel(config, add_pooling_layer=False).save_pretrained(model_dir)
     bert_tokenizer.save_pretrained(model_dir)
@@ -68,18 +76,21 @@ def test_whole_pipeline(workspace):
     common = ["--output-root", str(runs), "--data-root", str(data)]
 
     # ---- EDA ---------------------------------------------------------------
-    eda_config = write_yaml(workspace["root"] / "eda.yaml", {
-        "run": {"name": "eda"},
-        "datasets": [
-            {"dataset": "viquad2-v1", "split": "train"},
-            {"dataset": "viquad2-v1", "split": "dev"},
-            {"dataset": "viquad2-v1", "split": "test"},
-        ],
-        "tokenizers": [{"name": str(model)}],
-        "length_buckets": [16, 64, 256],
-        "window_sizes": [48],
-        "stride": 8,
-    })
+    eda_config = write_yaml(
+        workspace["root"] / "eda.yaml",
+        {
+            "run": {"name": "eda"},
+            "datasets": [
+                {"dataset": "viquad2-v1", "split": "train"},
+                {"dataset": "viquad2-v1", "split": "dev"},
+                {"dataset": "viquad2-v1", "split": "test"},
+            ],
+            "tokenizers": [{"name": str(model)}],
+            "length_buckets": [16, 64, 256],
+            "window_sizes": [48],
+            "stride": 8,
+        },
+    )
     run_script("eda.py", "--config", eda_config, *common)
     eda_dir = latest_run(runs, "-eda")
     report = json.loads((eda_dir / "eda_report.json").read_text())
@@ -88,40 +99,64 @@ def test_whole_pipeline(workspace):
     assert (eda_dir / "eda_report.md").exists() and list((eda_dir / "figures").glob("*.png"))
 
     # ---- ViQuAD-Long ---------------------------------------------------------
-    build_config = write_yaml(workspace["root"] / "build.yaml", {
-        "source": {"dataset": "viquad2-v1", "split": "test"},
-        "length_tokenizer": str(model),
-        "target_tokens": [128, 192],
-        "positions": ["start", "middle", "end"],
-        "max_gold_tokens": 60,
-        "output_dir": "viquad_long",
-        "seed": 3,
-    })
+    build_config = write_yaml(
+        workspace["root"] / "build.yaml",
+        {
+            "source": {"dataset": "viquad2-v1", "split": "test"},
+            "length_tokenizer": str(model),
+            "target_tokens": [128, 192],
+            "positions": ["start", "middle", "end"],
+            "max_gold_tokens": 60,
+            "output_dir": "viquad_long",
+            "seed": 3,
+        },
+    )
     run_script("build_viquad_long.py", "--config", build_config, "--data-root", str(data))
     long_file = data / "viquad_long" / "viquad_long_test.jsonl"
     manifest = json.loads((data / "viquad_long" / "manifest_test.json").read_text())
-    assert manifest["offsets_verified"] and manifest["examples"] == long_file.read_text().count("\n") > 0
+    assert (
+        manifest["offsets_verified"]
+        and manifest["examples"] == long_file.read_text().count("\n") > 0
+    )
 
     # ---- train (2 tiny epochs) ------------------------------------------------
-    train_config = write_yaml(workspace["root"] / "train.yaml", {
-        "run": {"name": "tiny_train", "seed": 1},
-        "data": {
-            "train": [{"dataset": "viquad2-v1", "split": "train"}],
-            "dev": [{"dataset": "viquad2-v1", "split": "dev"}],
-            "test": [{"dataset": "viquad2-v1", "split": "test", "label": "viquad2-test"}],
+    train_config = write_yaml(
+        workspace["root"] / "train.yaml",
+        {
+            "run": {"name": "tiny_train", "seed": 1},
+            "data": {
+                "train": [{"dataset": "viquad2-v1", "split": "train"}],
+                "dev": [{"dataset": "viquad2-v1", "split": "dev"}],
+                "test": [{"dataset": "viquad2-v1", "split": "test", "label": "viquad2-test"}],
+            },
+            "tokenizer": {"name": str(model), "max_question_tokens": 24},
+            "model": {"name": str(model), "head_dropout": 0.0},
+            "features": {"max_length": 96, "stride": 16},
+            "training": {
+                "epochs": 2,
+                "batch_size": 8,
+                "learning_rate": 3.0e-3,
+                "log_every_steps": 2,
+                "num_workers": 0,
+                "precision": "fp32",
+                "save_every_steps": 4,
+                "eval_batch_size": 8,
+            },
+            "decoding": {"max_answer_length": 8},
+            "use_no_answer": True,
         },
-        "tokenizer": {"name": str(model), "max_question_tokens": 24},
-        "model": {"name": str(model), "head_dropout": 0.0},
-        "features": {"max_length": 96, "stride": 16},
-        "training": {"epochs": 2, "batch_size": 8, "learning_rate": 3.0e-3, "log_every_steps": 2,
-                     "num_workers": 0, "precision": "fp32", "save_every_steps": 4, "eval_batch_size": 8},
-        "decoding": {"max_answer_length": 8},
-        "use_no_answer": True,
-    })
+    )
     run_script("train.py", "--config", train_config, *common)
     train_dir = latest_run(runs, "-tiny_train")
 
-    for name in ("train.log", "metrics.jsonl", "config.yaml", "run.json", "nvidia-smi.txt", "test_metrics.json"):
+    for name in (
+        "train.log",
+        "metrics.jsonl",
+        "config.yaml",
+        "run.json",
+        "nvidia-smi.txt",
+        "test_metrics.json",
+    ):
         assert (train_dir / name).exists(), name
     assert (train_dir / "checkpoints" / "last" / "training_state.pt").exists()
     assert (train_dir / "checkpoints" / "best" / "model.safetensors").exists()
@@ -131,7 +166,9 @@ def test_whole_pipeline(workspace):
 
     # the export is fp16, loads without any download and keeps the tuned no-answer threshold
     export_dir = train_dir / "export"
-    assert (export_dir / "model.safetensors").stat().st_size < (train_dir / "checkpoints" / "best" / "model.safetensors").stat().st_size
+    assert (export_dir / "model.safetensors").stat().st_size < (
+        train_dir / "checkpoints" / "best" / "model.safetensors"
+    ).stat().st_size
     bundle = load_bundle(export_dir, device="cpu")
     assert bundle.meta.use_no_answer and bundle.meta.null_threshold is not None
 
@@ -141,26 +178,49 @@ def test_whole_pipeline(workspace):
     assert len(json.loads((train_dir / "run.json").read_text())["resumes"]) == 1
 
     # ---- evaluate several strategies --------------------------------------------
-    eval_config = write_yaml(workspace["root"] / "eval.yaml", {
-        "run": {"name": "tiny_eval"},
-        "data": {
-            "dev": [{"dataset": "viquad2-v1", "split": "dev"}],
-            "test": [
-                {"dataset": "viquad2-v1", "split": "test", "label": "viquad2-test"},
-                {"dataset": "jsonl", "split": "test", "path": "viquad_long/viquad_long_test.jsonl", "label": "viquad-long"},
+    eval_config = write_yaml(
+        workspace["root"] / "eval.yaml",
+        {
+            "run": {"name": "tiny_eval"},
+            "data": {
+                "dev": [{"dataset": "viquad2-v1", "split": "dev"}],
+                "test": [
+                    {"dataset": "viquad2-v1", "split": "test", "label": "viquad2-test"},
+                    {
+                        "dataset": "jsonl",
+                        "split": "test",
+                        "path": "viquad_long/viquad_long_test.jsonl",
+                        "label": "viquad-long",
+                    },
+                ],
+            },
+            "strategies": [
+                {"name": "trunc", "kind": "truncation", "max_length": 96},
+                {"name": "sw", "kind": "sliding_window", "max_length": 96, "stride": 16},
+                {
+                    "name": "bm25_top2",
+                    "kind": "retrieve",
+                    "top_k": 2,
+                    "max_length": 96,
+                    "stride": 16,
+                },
+                {"name": "oracle", "kind": "oracle", "max_length": 96, "stride": 16},
+                {"name": "too_long", "kind": "full", "max_length": 4096},  # skipped with a warning
             ],
+            "baseline": "trunc",
+            "options": {
+                "latency_mode": True,
+                "warmup_examples": 1,
+                "bootstrap_samples": 50,
+                "null_threshold": "tune",
+                "breakdown_by": [
+                    "target_tokens",
+                    "answer_position",
+                    "target_tokens|answer_position",
+                ],
+            },
         },
-        "strategies": [
-            {"name": "trunc", "kind": "truncation", "max_length": 96},
-            {"name": "sw", "kind": "sliding_window", "max_length": 96, "stride": 16},
-            {"name": "bm25_top2", "kind": "retrieve", "top_k": 2, "max_length": 96, "stride": 16},
-            {"name": "oracle", "kind": "oracle", "max_length": 96, "stride": 16},
-            {"name": "too_long", "kind": "full", "max_length": 4096},  # skipped with a warning
-        ],
-        "baseline": "trunc",
-        "options": {"latency_mode": True, "warmup_examples": 1, "bootstrap_samples": 50, "null_threshold": "tune",
-                    "breakdown_by": ["target_tokens", "answer_position", "target_tokens|answer_position"]},
-    })
+    )
     run_script("evaluate.py", "--config", eval_config, "--ckpt", export_dir, *common)
     eval_dir = latest_run(runs, "-tiny_eval")
 
@@ -172,26 +232,47 @@ def test_whole_pipeline(workspace):
     assert {"answer_coverage", "chunks_read_per_question"} <= set(long_sw["retrieval"])
     assert long_sw["latency"]["p95_ms"] >= long_sw["latency"]["p50_ms"] > 0
     assert "target_tokens|answer_position" in long_sw["breakdown"]
-    long_bm25 = next(r for r in results if r["dataset"] == "viquad-long" and r["strategy"] == "bm25_top2")
+    long_bm25 = next(
+        r for r in results if r["dataset"] == "viquad-long" and r["strategy"] == "bm25_top2"
+    )
     assert "recall@1" in long_bm25["retrieval"] and "recall@3" in long_bm25["retrieval"]
     assert (eval_dir / "results.md").read_text().startswith("# Evaluation results")
-    assert list((eval_dir / "predictions").glob("*.jsonl")) and list((eval_dir / "errors").glob("*.json"))
+    assert list((eval_dir / "predictions").glob("*.jsonl")) and list(
+        (eval_dir / "errors").glob("*.json")
+    )
     assert "F1(sw) - F1(trunc)" in (eval_dir / "train.log").read_text()
 
     # ---- infer -------------------------------------------------------------------
     document = workspace["root"] / "doc.txt"
     document.write_text(" ".join(CORPUS[:6]), encoding="utf-8")
     completed = run_script(
-        "infer.py", "--ckpt", export_dir, "--question", "Thủ đô của Việt Nam ở đâu?",
-        "--context-file", document, "--strategy", "bm25_top_k", "--top-k", "2", "--max-length", "64",
-        "--stride", "8", "--device", "cpu", "--json",
+        "infer.py",
+        "--ckpt",
+        export_dir,
+        "--question",
+        "Thủ đô của Việt Nam ở đâu?",
+        "--context-file",
+        document,
+        "--strategy",
+        "bm25_top_k",
+        "--top-k",
+        "2",
+        "--max-length",
+        "64",
+        "--stride",
+        "8",
+        "--device",
+        "cpu",
+        "--json",
     )
-    answer = json.loads(completed.stdout[completed.stdout.index("{"):])
+    answer = json.loads(completed.stdout[completed.stdout.index("{") :])
     assert {"answer", "source", "windows_read", "windows_total", "latency_ms"} <= set(answer)
     assert answer["windows_read"] <= 2
 
 
-def test_demo_interface_builds_if_gradio_is_installed(workspace, bert_encoder, bert_tokenizer, make_tiny_model):
+def test_demo_interface_builds_if_gradio_is_installed(
+    workspace, bert_encoder, bert_tokenizer, make_tiny_model
+):
     pytest.importorskip("gradio")
     import importlib.util
 

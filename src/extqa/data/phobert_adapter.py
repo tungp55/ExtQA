@@ -297,7 +297,9 @@ class PhobertWindowEncoder(WindowEncoder):
         if room <= 0:
             raise ValueError(f"max_length={max_length} leaves no room for the context")
         if not first_window_only and stride >= room:
-            raise ValueError(f"stride ({stride}) must be smaller than the context room per window ({room})")
+            raise ValueError(
+                f"stride ({stride}) must be smaller than the context room per window ({room})"
+            )
 
         segmented = self._segment_context(context)
         total = int(segmented.token_ids.shape[0])
@@ -322,7 +324,9 @@ class PhobertWindowEncoder(WindowEncoder):
         # Use a sentinel to find where the tokenizer puts the context among the special tokens.
         sentinel = -1
         layout = np.asarray(
-            self.tokenizer.build_inputs_with_special_tokens(question_ids, [sentinel] * slice_length),
+            self.tokenizer.build_inputs_with_special_tokens(
+                question_ids, [sentinel] * slice_length
+            ),
             dtype=np.int64,
         )
         is_context = layout == sentinel
