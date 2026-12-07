@@ -1,0 +1,51 @@
+# E22 - XLM-R Longformer (4096) on ViQuAD-Long. E19-E21: --set features.max_length=512 / 1024 / 2048
+# First build the data:  python scripts/build_viquad_long.py --config configs/build_viquad_long_train.yaml
+#                        python scripts/build_viquad_long.py --config configs/build_viquad_long_dev.yaml
+# Run: python scripts/train.py --config configs/train/lab6_longformer_4096.yaml [--set features.max_length=1024]
+run:
+  name: lab6_longformer_4096
+  output_root: runs
+  seed: 42
+
+data:
+  train:
+    - {dataset: jsonl, split: train, path: viquad_long/viquad_long_train.jsonl, label: viquad-long-train}
+  dev:
+    - {dataset: jsonl, split: dev, path: viquad_long/viquad_long_dev.jsonl, label: viquad-long-dev, max_examples: 1500}
+  test:
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long-test}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+
+tokenizer:
+  name: markussagen/xlm-roberta-longformer-base-4096
+  max_question_tokens: 64
+
+model:
+  name: markussagen/xlm-roberta-longformer-base-4096
+  head_dropout: 0.1
+  global_attention_on_question: true
+
+features:
+  max_length: 4096
+  stride: 256
+  negative_keep_prob: 0.5
+
+training:
+  epochs: 2
+  batch_size: 1
+  grad_accum_steps: 16              # effective batch 16
+  learning_rate: 3.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  precision: auto
+  gradient_checkpointing: true  # needed to fit long sequences on a T4 / L4
+  log_every_steps: 20
+  save_every_steps: 200
+  metric_for_best: f1
+  eval_batch_size: 4
+
+decoding:
+  max_answer_length: 64
+  n_best: 20
+
+use_no_answer: false

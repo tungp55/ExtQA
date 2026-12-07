@@ -1,0 +1,31 @@
+# Long-context encoder (mmBERT-base, 8192 positions): read the whole document at once vs windows vs retrieval.
+# Use a checkpoint trained with configs/train/b_viquad_mmbert.yaml or lab6_mmbert_long.yaml.
+run:
+  name: c_long_encoder
+  output_root: runs
+  seed: 42
+
+data:
+  test:
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+
+strategies:
+  - {name: windows_512_128,   kind: sliding_window, max_length: 512, stride: 128}
+  - {name: bm25_top3_512,     kind: retrieve, retriever: bm25, top_k: 3, max_length: 512, stride: 128}
+  - {name: full_2048,         kind: full, max_length: 2048, stride: 256}
+  - {name: full_4096,         kind: full, max_length: 4096, stride: 256}
+  - {name: full_8192,         kind: full, max_length: 8192, stride: 256}
+
+baseline: windows_512_128
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  latency_mode: true
+  warmup_examples: 3
+  forward_batch_size: 2              # long windows: keep the batch small
+  bootstrap_samples: 1000
+  bootstrap_by: title
+  null_threshold: null
+  breakdown_by: ["target_tokens", "answer_position", "target_tokens|answer_position"]

@@ -1,0 +1,48 @@
+# Direct fine-tuning on VlogQA (natural long transcripts). Windows without the answer are subsampled
+# (negative_keep_prob) because with ~3,000-word documents almost every window is a negative.
+# Run: python scripts/train.py --config configs/train/vlogqa_xlmr_base.yaml
+run:
+  name: vlogqa_xlmr_base
+  output_root: runs
+  seed: 42
+
+data:
+  train:
+    - {dataset: vlogqa-v1, split: train, answerable_only: true}
+  dev:
+    - {dataset: vlogqa-v1, split: dev, answerable_only: true}
+  test:
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+    - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
+
+tokenizer:
+  name: xlm-roberta-base
+  max_question_tokens: 64
+
+model:
+  name: xlm-roberta-base
+  head_dropout: 0.1
+
+features:
+  max_length: 512
+  stride: 128
+  negative_keep_prob: 0.25   # keep 1 in 4 windows that do not contain the answer
+
+training:
+  epochs: 3
+  batch_size: 16
+  grad_accum_steps: 1
+  learning_rate: 3.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  precision: auto
+  log_every_steps: 50
+  save_every_steps: 1000     # mid-epoch checkpoint (epochs are long on VlogQA)
+  metric_for_best: f1
+  eval_batch_size: 32
+
+decoding:
+  max_answer_length: 64
+  n_best: 20
+
+use_no_answer: false         # every VlogQA question is answerable; CLS is only the target of negative windows

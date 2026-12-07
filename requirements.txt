@@ -1,0 +1,25 @@
+# Core dependencies. On Colab, torch / numpy / pandas / matplotlib are already installed;
+# `pip install -r requirements.txt` only adds what is missing.
+# torch is intentionally not pinned here: install the build that matches your machine
+# (CPU wheel for the laptop tests, the Colab default on the VM).
+transformers>=4.40
+tokenizers>=0.19
+safetensors>=0.4
+numpy
+pandas
+pyarrow
+pyyaml
+tqdm
+tensorboard
+matplotlib
+sentencepiece
+protobuf
+
+# PhoBERT word segmentation (needed only for vinai/phobert-base-v2)
+pyvi
+
+# Optional: web demo
+# gradio
+
+# Tests
+pytest

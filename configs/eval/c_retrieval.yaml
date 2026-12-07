@@ -1,0 +1,32 @@
+# Lab 5: retriever-reader (E12-E17). Same chunking (512 / overlap 128) and same reader for all.
+# Run: python scripts/evaluate.py --config configs/eval/c_retrieval.yaml --ckpt runs/<run>/checkpoints/best
+run:
+  name: c_retrieval
+  output_root: runs
+  seed: 42
+
+data:
+  test:
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+
+strategies:
+  - {name: E12_exhaustive,  kind: sliding_window, max_length: 512, stride: 128}
+  - {name: E13_bm25_top1,   kind: retrieve, retriever: bm25, top_k: 1, max_length: 512, stride: 128}
+  - {name: E14_bm25_top3,   kind: retrieve, retriever: bm25, top_k: 3, max_length: 512, stride: 128}
+  - {name: E15_bm25_top5,   kind: retrieve, retriever: bm25, top_k: 5, max_length: 512, stride: 128}
+  - {name: E16_dense_top3,  kind: retrieve, retriever: dense, dense_model: intfloat/multilingual-e5-small, top_k: 3, max_length: 512, stride: 128}
+  - {name: E17_oracle,      kind: oracle, max_length: 512, stride: 128}   # diagnostic: uses the gold answer
+
+baseline: E12_exhaustive
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  latency_mode: true                 # one question at a time, every stage timed (P50 / P95)
+  warmup_examples: 5
+  forward_batch_size: 16
+  bootstrap_samples: 1000
+  bootstrap_by: title
+  null_threshold: null
+  breakdown_by: ["target_tokens"]

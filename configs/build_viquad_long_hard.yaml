@@ -1,0 +1,10 @@
+# Same benchmark with hard negatives (topically similar distractors that do not contain the answer).
+source: {dataset: viquad2-v1, split: test}
+length_tokenizer: xlm-roberta-base
+target_tokens: [512, 1024, 2048, 4096]
+positions: [start, middle, end]
+distractor_mode: hard
+max_gold_tokens: 384
+seed: 42
+output_dir: viquad_long_hard
+max_questions: 600

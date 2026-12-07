@@ -1,0 +1,21 @@
+# Data, runs and model weights are never committed (they live on Drive / the Colab VM).
+/data/
+/runs/
+/checkpoints/
+/export/
+*.safetensors
+*.pt
+*.bin
+*.ckpt
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

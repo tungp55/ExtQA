@@ -1,0 +1,49 @@
+# OPTIONAL - XLM-R large on answerable ViQuAD (needs about 15 GB with batch 4 x accum 4 in fp16)
+# Run: python scripts/train.py --config configs/train/b_viquad_xlmr_large.yaml
+run:
+  name: b_viquad_xlmr_large
+  output_root: runs          # on the VM: --output-root /content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/BTL_NLP
+  seed: 42
+
+data:
+  train:
+    - {dataset: viquad2-v1, split: train, answerable_only: true}
+  dev:
+    - {dataset: viquad2-v1, split: dev, answerable_only: true}
+  test:
+    - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
+    - {dataset: xquad-vi-v1, split: test, label: xquad-vi}
+    - {dataset: mlqa-vi-v1, split: test, label: mlqa-vi}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+
+tokenizer:
+  name: xlm-roberta-large
+  max_question_tokens: 64
+
+model:
+  name: xlm-roberta-large
+  head_dropout: 0.1
+
+features:
+  max_length: 512
+  stride: 128           # overlap between windows, in context tokens
+
+training:
+  epochs: 3
+  batch_size: 4                 # micro-batch; lower it if the GPU runs out of memory ...
+  grad_accum_steps: 4            # ... and raise this so that batch_size * grad_accum_steps = 16
+  learning_rate: 1.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  max_grad_norm: 1.0
+  precision: auto            # bf16 on L4/A100/RTX 40xx, fp16 on T4
+  log_every_steps: 50
+  save_every_steps: 0        # 0 = checkpoint at the end of every epoch only (set e.g. 1000 for a mid-epoch checkpoint)
+  metric_for_best: f1
+  eval_batch_size: 32
+
+decoding:
+  max_answer_length: 64
+  n_best: 20
+
+use_no_answer: false

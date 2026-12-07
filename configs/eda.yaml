@@ -1,0 +1,26 @@
+# Lab 1: dataset analysis. Run: python scripts/eda.py --config configs/eda.yaml
+run:
+  name: eda
+  output_root: runs
+
+datasets:
+  - {dataset: viquad2-v1, split: train}
+  - {dataset: viquad2-v1, split: dev}
+  - {dataset: viquad2-v1, split: test}
+  - {dataset: vlogqa-v1, split: train}
+  - {dataset: vlogqa-v1, split: dev}
+  - {dataset: vlogqa-v1, split: test}
+  - {dataset: xquad-vi-v1, split: test}
+  - {dataset: mlqa-vi-v1, split: dev}
+  - {dataset: mlqa-vi-v1, split: test}
+
+tokenizers:
+  - {name: bert-base-multilingual-cased}
+  - {name: xlm-roberta-base}
+  - {name: jhu-clsp/mmBERT-base}
+  - {name: vinai/phobert-base-v2, type: phobert, segmenter: pyvi}
+
+length_buckets: [256, 512, 1024, 2048, 4096]   # histogram buckets of the course outline
+window_sizes: [256, 384, 512]                   # for truncation coverage / window counts
+stride: 128
+max_unique_contexts_slow_tokenizer: 300         # PhoBERT (pyvi + slow tokenizer) is sampled

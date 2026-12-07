@@ -1,0 +1,28 @@
+# Train on ViQuAD, test elsewhere: XQuAD-vi, MLQA-vi (vi-vi), VlogQA (natural long transcripts).
+# Run: python scripts/evaluate.py --config configs/eval/cross_dataset.yaml --ckpt runs/<run>/checkpoints/best
+run:
+  name: cross_dataset
+  output_root: runs
+  seed: 42
+
+data:
+  test:
+    - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
+    - {dataset: xquad-vi-v1, split: test, label: xquad-vi}
+    - {dataset: mlqa-vi-v1, split: dev, label: mlqa-vi-dev}
+    - {dataset: mlqa-vi-v1, split: test, label: mlqa-vi-test}
+    - {dataset: vlogqa-v1, split: dev, answerable_only: true, label: vlogqa-dev}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+
+strategies:
+  - {name: sliding_512_128, kind: sliding_window, max_length: 512, stride: 128}
+  # PhoBERT checkpoints can only use max_length <= 256: pass --set strategies.0.max_length=256 --set strategies.0.stride=64
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  examples_per_batch: 8
+  forward_batch_size: 16
+  bootstrap_samples: 1000
+  bootstrap_by: title
+  null_threshold: null

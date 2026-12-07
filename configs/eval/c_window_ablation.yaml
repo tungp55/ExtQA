@@ -1,0 +1,35 @@
+# Lab 4: truncation vs non-overlap vs sliding window with different overlaps (E6-E11).
+# Use ONE checkpoint (XLM-R base trained on ViQuAD, configs/train/b_viquad_xlmr_base.yaml).
+# Run: python scripts/evaluate.py --config configs/eval/c_window_ablation.yaml --ckpt runs/<run>/checkpoints/best
+run:
+  name: c_window_ablation
+  output_root: runs
+  seed: 42
+
+data:
+  # viquad_long must exist first: python scripts/build_viquad_long.py --config configs/build_viquad_long.yaml
+  test:
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+    - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
+
+strategies:
+  - {name: E6_truncation_512,   kind: truncation,      max_length: 512}
+  - {name: E7_overlap0_512,     kind: sliding_window,  max_length: 512, stride: 0}
+  - {name: E8_overlap64_512,    kind: sliding_window,  max_length: 512, stride: 64}
+  - {name: E9_overlap128_512,   kind: sliding_window,  max_length: 512, stride: 128}
+  - {name: E10_overlap256_512,  kind: sliding_window,  max_length: 512, stride: 256}
+  - {name: E11_overlap128_256,  kind: sliding_window,  max_length: 256, stride: 128}
+
+baseline: E6_truncation_512          # paired bootstrap of F1 differences against truncation
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  examples_per_batch: 8
+  forward_batch_size: 16
+  bootstrap_samples: 1000
+  bootstrap_by: title                # resample articles, not single questions
+  null_threshold: null
+  # F1 split by context length and answer position (ViQuAD-Long only; other sets show "?")
+  breakdown_by: ["target_tokens", "answer_position", "target_tokens|answer_position"]

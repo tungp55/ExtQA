@@ -1,0 +1,11 @@
+# Lab 3: ViQuAD-Long (test). Distractors come from the SAME split, never from training articles.
+# Run: python scripts/build_viquad_long.py --config configs/build_viquad_long.yaml
+source: {dataset: viquad2-v1, split: test}
+length_tokenizer: xlm-roberta-base     # defines what "512 tokens" means
+target_tokens: [512, 1024, 2048, 4096]
+positions: [start, middle, end]
+distractor_mode: random                # random | hard (BM25: similar topic, no answer)
+max_gold_tokens: 384                   # gold paragraph must leave room for distractors
+seed: 42
+output_dir: viquad_long                # inside the data root
+max_questions: 600                     # 600 questions x 4 lengths x 3 positions = 7,200 contexts; raise for a bigger benchmark

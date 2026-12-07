@@ -1,0 +1,23 @@
+# Latency / VRAM measurement with fixed conditions: one question at a time, warm-up, same hardware.
+run:
+  name: latency
+  output_root: runs
+  seed: 42
+
+data:
+  test:
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_examples: 300}
+
+strategies:
+  - {name: truncation_512,  kind: truncation,      max_length: 512}
+  - {name: sliding_512_128, kind: sliding_window,  max_length: 512, stride: 128}
+  - {name: bm25_top3,       kind: retrieve, retriever: bm25, top_k: 3, max_length: 512, stride: 128}
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  latency_mode: true
+  warmup_examples: 10
+  forward_batch_size: 16
+  bootstrap_samples: 200
+  null_threshold: null

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "extqa"
+version = "0.1.0"
+description = "Vietnamese extractive question answering with long contexts (NLP course project)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.1",
+    "transformers>=4.40",
+    "tokenizers>=0.19",
+    "safetensors>=0.4",
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "pyyaml",
+    "tqdm",
+    "tensorboard",
+    "matplotlib",
+    "sentencepiece",
+    "protobuf",
+]
+
+[project.optional-dependencies]
+# Word segmentation for PhoBERT.
+phobert = ["pyvi"]
+# Web demo.
+demo = ["gradio"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+# Tests that need to download real tokenizers are opt-in: pytest -m network
+addopts = "-m 'not network' -q"
+markers = [
+    "network: downloads real tokenizers from the Hugging Face Hub (opt-in)",
+]

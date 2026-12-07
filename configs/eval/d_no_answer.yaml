@@ -1,0 +1,23 @@
+# Experiment D: ViQuAD 2.0 with unanswerable questions. Threshold tau is tuned on dev, then applied to test.
+# Run: python scripts/evaluate.py --config configs/eval/d_no_answer.yaml --ckpt runs/<run>/checkpoints/best
+run:
+  name: d_no_answer
+  output_root: runs
+  seed: 42
+
+data:
+  dev:
+    - {dataset: viquad2-v1, split: dev, label: viquad2-dev}
+  test:
+    - {dataset: viquad2-v1, split: test, label: viquad2-test}
+
+strategies:
+  - {name: sliding_512_128, kind: sliding_window, max_length: 512, stride: 128}
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  examples_per_batch: 8
+  null_threshold: tune               # also try: ckpt (value stored with the model) or null (never abstain)
+  bootstrap_samples: 1000
+  bootstrap_by: title
