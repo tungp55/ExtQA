@@ -146,7 +146,8 @@ def test_whole_pipeline(workspace):
             "use_no_answer": True,
         },
     )
-    run_script("train.py", "--config", train_config, *common)
+    staging = workspace["root"] / "local_ckpt"  # stands in for the VM's local disk
+    run_script("train.py", "--config", train_config, "--local-ckpt-dir", staging, *common)
     train_dir = latest_run(runs, "-tiny_train")
 
     for name in (
@@ -156,13 +157,35 @@ def test_whole_pipeline(workspace):
         "run.json",
         "nvidia-smi.txt",
         "test_metrics.json",
+        "export_check.json",
     ):
         assert (train_dir / name).exists(), name
-    assert (train_dir / "checkpoints" / "last" / "training_state.pt").exists()
+    # staged checkpoints were copied to the run, verified, and `last` was dropped afterwards
+    assert not (train_dir / "checkpoints" / "last").exists()
+    assert not (staging / train_dir.name / "last").exists()
     assert (train_dir / "checkpoints" / "best" / "model.safetensors").exists()
     assert (train_dir / "export" / "model.safetensors").exists()
+    for final_file in (train_dir / "checkpoints" / "best").iterdir():
+        staged_file = staging / train_dir.name / "best" / final_file.name
+        assert final_file.stat().st_size == staged_file.stat().st_size, final_file.name
+    assert not list(train_dir.rglob("*.copying"))
     assert json.loads((train_dir / "run.json").read_text())["status"] == "completed"
-    assert "EVAL test/viquad2-test" in (train_dir / "train.log").read_text()
+    log_text = (train_dir / "train.log").read_text()
+    assert "EVAL test/viquad2-test" in log_text
+    assert (
+        "EXPORT CHECK on" in log_text and "All checkpoint copies finished and verified" in log_text
+    )
+    check = json.loads((train_dir / "export_check.json").read_text())
+    # a barely trained tiny model has near-tied logits, so fp16 rounding may flip answers: only
+    # the bookkeeping is asserted here (real runs read the difference from export_check.json)
+    assert check["examples"] == 6
+    for metric in ("exact_match", "f1"):
+        assert check["difference"][metric] == pytest.approx(
+            check["fp16_export"][metric] - check["fp32_best"][metric]
+        )
+    summary = json.loads((train_dir / "train_summary.json").read_text())
+    assert {"train_seconds", "eval_seconds", "checkpoint_seconds"} <= set(summary)
+    assert "Infinity" not in (train_dir / "metrics.jsonl").read_text()
 
     # the export is fp16, loads without any download and keeps the tuned no-answer threshold
     export_dir = train_dir / "export"
@@ -175,7 +198,44 @@ def test_whole_pipeline(workspace):
     # ---- resume a finished run is a no-op that still works ----------------------
     run_script("train.py", "--resume", train_dir, *common)
     assert "RESUMING" in (train_dir / "train.log").read_text()
-    assert len(json.loads((train_dir / "run.json").read_text())["resumes"]) == 1
+    resumes = json.loads((train_dir / "run.json").read_text())["resumes"]
+    assert len(resumes) == 1 and resumes[0]["previous_status"] == "completed"
+    assert not resumes[0]["unclean_stop"]
+
+    # ---- keep `last` when asked; benchmark mode writes nothing --------------------
+    keep_config = write_yaml(
+        workspace["root"] / "keep.yaml",
+        {
+            **yaml.safe_load(train_config.read_text()),
+            "run": {"name": "tiny_keep", "seed": 1},
+            "training": {
+                **yaml.safe_load(train_config.read_text())["training"],
+                "delete_last_checkpoint": False,
+                "export_check_examples": 0,
+            },
+        },
+    )
+    run_script("train.py", "--config", keep_config, *common)
+    keep_dir = latest_run(runs, "-tiny_keep")
+    assert (keep_dir / "checkpoints" / "last" / "training_state.pt").exists()
+    assert not (keep_dir / "export_check.json").exists()
+
+    run_script(
+        "train.py",
+        "--config",
+        train_config,
+        "--no-checkpoint",
+        "--set",
+        "training.max_steps=2",
+        "--set",
+        "run.name=tiny_bench",
+        *common,
+    )
+    bench_dir = latest_run(runs, "-tiny_bench")
+    assert not (bench_dir / "checkpoints").exists() and not (bench_dir / "export").exists()
+    assert not (bench_dir / "test_metrics.json").exists()
+    assert json.loads((bench_dir / "run.json").read_text())["status"] == "completed"
+    assert "benchmark mode" in (bench_dir / "train.log").read_text()
 
     # ---- evaluate several strategies --------------------------------------------
     eval_config = write_yaml(

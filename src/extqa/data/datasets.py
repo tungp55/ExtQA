@@ -309,7 +309,7 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
 
     if len({example.id for example in examples}) != len(examples):
         duplicates = len(examples) - len({example.id for example in examples})
-        logger.warning(
+        logger.info(
             "%s: %d question ids are duplicated; prefixing every id with its position",
             dataset_name,
             duplicates,

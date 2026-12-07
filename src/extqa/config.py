@@ -132,6 +132,17 @@ class TrainingConfig:
     num_workers: int = 2
     max_steps: int | None = None  # stop early (smoke tests); None = full schedule
     eval_batch_size: int = 32
+    # --- checkpoints ---
+    save_checkpoints: bool = True  # False = benchmark mode: no checkpoint, best model or export
+    local_checkpoint_dir: str | None = (
+        None  # fast local disk: write there, copy to the run in background
+    )
+    delete_last_checkpoint: bool = (
+        True  # drop checkpoints/last after a successful run (keep best + export)
+    )
+    export_check_examples: int = (
+        500  # dev examples used to compare fp32 best with the fp16 export (0 = skip)
+    )
 
 
 @dataclass
@@ -404,6 +415,12 @@ def resolve_data_root(configured: str | None = None) -> Path:
     if VM_DATA_ROOT.exists():
         return VM_DATA_ROOT
     return Path("data")
+
+
+def resolve_local_checkpoint_dir(cli_value: str | None, configured: str | None) -> Path | None:
+    """Staging folder for checkpoints: CLI flag > $EXTQA_LOCAL_CKPT_DIR > config > None (direct)."""
+    value = cli_value or os.environ.get("EXTQA_LOCAL_CKPT_DIR") or configured
+    return Path(value).expanduser() if value else None
 
 
 def resolve_output_root(cli_value: str | None, configured: str) -> Path:

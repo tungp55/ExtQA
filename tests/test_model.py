@@ -163,3 +163,18 @@ def test_longformer_in_disguise_checkpoint_is_loaded_into_a_real_longformer(tmp_
     torch.save(state, tmp_path / "pytorch_model.bin")
     with pytest.raises(RuntimeError, match="missing"):
         load_longformer_encoder(str(tmp_path))
+
+
+def test_exported_config_json_states_the_saved_precision(tmp_path, bert_tokenizer, make_tiny_model):
+    model = make_tiny_model(bert_tokenizer)
+    model.save_pretrained(tmp_path / "fp16", dtype=torch.float16)
+    model.save_pretrained(tmp_path / "fp32")
+
+    stamped = json.loads((tmp_path / "fp16" / "config.json").read_text())
+    assert stamped["torch_dtype"] == "float16" and stamped["dtype"] == "float16"
+    unstamped = json.loads((tmp_path / "fp32" / "config.json").read_text())
+    assert unstamped.get("torch_dtype") != "float16" and unstamped.get("dtype") != "float16"
+
+    # a float16 config must not make the loaded model fp16 (CPU inference needs fp32 parameters)
+    loaded = SpanQAModel.from_pretrained(tmp_path / "fp16")
+    assert all(parameter.dtype == torch.float32 for parameter in loaded.parameters())

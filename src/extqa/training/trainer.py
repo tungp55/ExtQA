@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Callable
+from contextlib import contextmanager
+from typing import Callable, Iterator
 
 import torch
 from torch.utils.data import DataLoader
@@ -90,6 +91,11 @@ class QATrainer:
         )
         self.progress = TrainProgress()
 
+        # Training time excludes evaluation and checkpoint writing (see _excluded_from_training).
+        self._process_start = time.time()
+        self._base_elapsed = 0.0
+        self._excluded_seconds = 0.0
+
         if config.gradient_checkpointing:
             self.model.encoder.gradient_checkpointing_enable()
 
@@ -155,9 +161,9 @@ class QATrainer:
     def fit(self) -> dict:
         """Run (or continue) training. Returns a small summary dict."""
         self._log_setup()
-        process_start = time.time()
-        self._process_start = process_start
+        self._process_start = time.time()
         self._base_elapsed = self.progress.elapsed_seconds
+        self._excluded_seconds = 0.0
 
         stop_requested = False
         for epoch in range(self.progress.epoch, self.config.epochs):
@@ -188,11 +194,34 @@ class QATrainer:
             "best_metric": self.progress.best_metric,
             "best_epoch": self.progress.best_epoch,
             "train_seconds": self.progress.elapsed_seconds,
+            "eval_seconds": self.progress.eval_seconds,
+            "checkpoint_seconds": self.progress.checkpoint_seconds,
             "completed": not stop_requested,
         }
 
     def _elapsed(self) -> float:
-        return self._base_elapsed + (time.time() - self._process_start)
+        """Pure training time so far: wall clock minus evaluation and checkpoint writing."""
+        wall = time.time() - self._process_start
+        return self._base_elapsed + wall - self._excluded_seconds
+
+    @contextmanager
+    def _excluded_from_training(self, kind: str) -> Iterator["_Stopwatch"]:
+        """Time a block that must not count as training time (``eval`` or ``checkpoint``).
+
+        The duration is removed from ``train_seconds``, from the ETA and from throughput, and
+        added to ``eval_seconds`` / ``checkpoint_seconds`` instead.
+        """
+        stopwatch = _Stopwatch()
+        started = time.time()
+        try:
+            yield stopwatch
+        finally:
+            stopwatch.seconds = time.time() - started
+            self._excluded_seconds += stopwatch.seconds
+            if kind == "eval":
+                self.progress.eval_seconds += stopwatch.seconds
+            else:
+                self.progress.checkpoint_seconds += stopwatch.seconds
 
     def _log_setup(self) -> None:
         cfg = self.config
@@ -266,7 +295,7 @@ class QATrainer:
                 interval = _IntervalStats(self.device)
 
             if cfg.save_every_steps and step % cfg.save_every_steps == 0 and not last_in_epoch:
-                self._save_last()
+                interval.started += self._save_last()  # saving time is not training time
 
             if cfg.max_steps is not None and step >= cfg.max_steps and not last_in_epoch:
                 self._save_last()
@@ -373,11 +402,11 @@ class QATrainer:
         self._save_last()
 
     def _evaluate(self) -> dict:
-        tick = time.time()
-        self.model.eval()
-        metrics = self.evaluator(self.model)
-        self.model.train()
-        metrics = {**metrics, "eval_seconds": time.time() - tick}
+        with self._excluded_from_training("eval") as stopwatch:
+            self.model.eval()
+            metrics = self.evaluator(self.model)
+            self.model.train()
+        metrics = {**metrics, "eval_seconds": stopwatch.seconds}
         self.logger.log_eval("dev", self.progress.global_step, metrics)
         return metrics
 
@@ -392,8 +421,9 @@ class QATrainer:
             self.progress.best_metric = float(value)
             self.progress.best_epoch = epoch + 1
             self.logger.info("New best dev %s = %.4f (epoch %d)", key, value, epoch + 1)
-            if self.on_new_best is not None:
-                self.on_new_best(self.model, metrics)
+            if self.on_new_best is not None and self.config.save_checkpoints:
+                with self._excluded_from_training("checkpoint"):
+                    self.on_new_best(self.model, metrics)
         else:
             self.logger.info(
                 "Dev %s = %.4f (best so far %.4f at epoch %s)",
@@ -403,11 +433,22 @@ class QATrainer:
                 self.progress.best_epoch,
             )
 
-    def _save_last(self) -> None:
+    def _save_last(self) -> float:
+        """Write the resumable checkpoint. Returns the seconds it took (0 when disabled)."""
+        if not self.config.save_checkpoints:
+            return 0.0
         self.progress.elapsed_seconds = self._elapsed()
-        self.checkpoints.save_last(
-            self.model, self.optimizer, self.scheduler, self.scaler, self.progress
-        )
+        with self._excluded_from_training("checkpoint") as stopwatch:
+            self.checkpoints.save_last(
+                self.model, self.optimizer, self.scheduler, self.scaler, self.progress
+            )
+        return stopwatch.seconds
+
+
+class _Stopwatch:
+    """Filled in by :meth:`QATrainer._excluded_from_training` when its block ends."""
+
+    seconds: float = 0.0
 
 
 class _IntervalStats:

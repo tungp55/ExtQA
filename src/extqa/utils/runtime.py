@@ -25,10 +25,23 @@ def select_device(spec: str = "auto") -> torch.device:
     return torch.device(spec)
 
 
+def native_bf16_supported(device: torch.device | int | None = None) -> bool:
+    """True when the GPU has *native* bf16 arithmetic (compute capability 8.0 or newer).
+
+    ``torch.cuda.is_bf16_supported()`` also returns True on a T4 (capability 7.5), where bf16 is
+    only emulated: measured on a T4 it was about 4x slower and used 1.8x more VRAM than fp16.
+    """
+    if not torch.cuda.is_available():
+        return False
+    major, _ = torch.cuda.get_device_capability(device)
+    return major >= 8
+
+
 def resolve_precision(precision: str, device: torch.device) -> tuple[torch.dtype | None, bool]:
     """Decide the autocast dtype for ``precision`` in {auto, bf16, fp16, fp32}.
 
-    ``auto`` uses bf16 on GPUs that support it (L4, A100, RTX 40xx) and fp16 otherwise (T4).
+    ``auto`` uses bf16 on GPUs with native bf16 (L4, A100, RTX 40xx: capability >= 8) and fp16
+    otherwise (T4). An explicit ``bf16`` is always honoured.
 
     Returns:
         ``(autocast_dtype, needs_grad_scaler)``. ``autocast_dtype`` is ``None`` for plain fp32.
@@ -38,7 +51,7 @@ def resolve_precision(precision: str, device: torch.device) -> tuple[torch.dtype
         return None, False
 
     if precision == "auto":
-        precision = "bf16" if torch.cuda.is_bf16_supported() else "fp16"
+        precision = "bf16" if native_bf16_supported(device) else "fp16"
     if precision == "bf16":
         return torch.bfloat16, False
     if precision == "fp16":

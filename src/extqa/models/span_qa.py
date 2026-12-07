@@ -255,6 +255,8 @@ class SpanQAModel(nn.Module):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         self.encoder.config.save_pretrained(str(directory))
+        if dtype is not None:
+            self._stamp_dtype(directory / "config.json", dtype)
 
         state: dict[str, torch.Tensor] = {}
         for key, value in self.state_dict().items():
@@ -274,6 +276,20 @@ class SpanQAModel(nn.Module):
         }
         (directory / MODEL_META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
+    @staticmethod
+    def _stamp_dtype(config_path: Path, dtype: torch.dtype) -> None:
+        """Record the saved precision in ``config.json`` (``float16`` for the fp16 export).
+
+        The encoder config says ``float32`` because the live model is fp32; without this the
+        exported ``config.json`` would misdescribe the weights. Both key spellings are written
+        (``torch_dtype`` in transformers 4, ``dtype`` in transformers 5).
+        """
+        name = str(dtype).replace("torch.", "")
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["torch_dtype"] = name
+        config["dtype"] = name
+        config_path.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+
     @classmethod
     def from_pretrained(cls, directory: Path, map_location: str = "cpu") -> "SpanQAModel":
         """Rebuild the architecture from ``config.json`` and load ``model.safetensors``.
@@ -289,6 +305,7 @@ class SpanQAModel(nn.Module):
         )
 
         model = cls.from_encoder_config(config, head_dropout=head_dropout)
+        model = model.float()  # an fp16 config may have created fp16 parameters; work in fp32
         state = load_file(str(directory / WEIGHTS_FILE), device=map_location)
         missing, unexpected = model.load_state_dict(state, strict=False)
         # position_ids is a re-creatable buffer that some transformers versions do not persist.

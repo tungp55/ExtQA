@@ -235,7 +235,7 @@ def test_missing_ids_are_generated_and_duplicate_ids_are_made_unique(caplog):
         {"paragraphs": [{"context": "c", "qas": [{"id": "1", "question": "q", "answers": []}]}]},
         {"paragraphs": [{"context": "c", "qas": [{"id": "1", "question": "q", "answers": []}]}]},
     ]
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("INFO"):
         examples = parse_squad_json(duplicated, "dup")
     assert [e.id for e in examples] == ["a0-p0-q0-1", "a1-p0-q0-1"]
     assert "duplicated" in caplog.text
@@ -333,7 +333,7 @@ def test_same_id_reused_inside_one_paragraph_is_made_unique(caplog):
             }
         ]
     }
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("INFO"):
         examples = parse_squad_json([article, {"paragraphs": []}], "vlogqa-v1:dev")
 
     ids = [example.id for example in examples]

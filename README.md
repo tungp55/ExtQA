@@ -58,13 +58,22 @@ pip install gradio                     # chỉ cho demo web
 pytest                                 # kiểm tra cài đặt
 ```
 
-**Colab VM**: Python và torch có sẵn, chỉ cài thêm gói thiếu:
+**Colab VM**: một lệnh `scripts/vm_setup.sh` (chạy sau khi đã mount Drive):
 
 ```bash
-cd /content/work/projects/btl_nlp
-pip install -r requirements.txt && pip install -e . --no-deps
-bash scripts/prepare_data_vm.sh        # Drive -> ổ VM, kiểm tra sha256, giải nén vào /content/work/data
-export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp   # nơi ghi runs
+bash /content/drive/MyDrive/CaoHoc2026/BTL_NLP/code/scripts/vm_setup.sh            # cả 4 dataset
+bash /content/drive/MyDrive/CaoHoc2026/BTL_NLP/code/scripts/vm_setup.sh viquad2-v1 # chỉ một số dataset
+```
+
+Script này: (1) copy code từ Drive sang `/content/work/btl_nlp`; (2) `git config core.fileMode false` (Drive không giữ quyền
+file nên cây git sẽ báo "dirty" giả); (3) `pip install -r requirements.txt` **không cài lại torch** (torch hiện có được
+ghim bằng file constraints), rồi `pip install -e . --no-deps`; (4) chạy `scripts/prepare_data_vm.sh` cho các dataset đã chọn.
+Sau đó:
+
+```bash
+cd /content/work/btl_nlp
+export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp   # nơi ghi runs (Drive)
+export EXTQA_LOCAL_CKPT_DIR=/content/work/ckpt                                    # ổ VM, ghi checkpoint nhanh
 ```
 
 `prepare_data_vm.sh` copy `data.tar` từ Drive sang **ổ của VM** (không qua máy của bạn), so sha256 với
@@ -117,8 +126,55 @@ Ghi chú:
 * Lab 4 dùng bootstrap theo bài (`bootstrap_by: title`) vì nhiều câu hỏi chung một tài liệu; log in
   `F1(A) - F1(B) = +x [CI 95%]` so với `baseline`.
 * GPU T4 hết VRAM: `--set training.batch_size=8 --set training.grad_accum_steps=2` (giữ batch hiệu dụng 16).
-  `precision: auto` chọn bf16 (L4/A100/RTX 40xx) hoặc fp16 (T4).
-* Chạy dài trên VM: `nohup python scripts/train.py ... > train.out 2>&1 &`, theo dõi bằng `tail -f runs/*/train.log`.
+* `precision: auto` chỉ chọn **bf16 khi GPU có bf16 gốc (compute capability >= 8: L4, A100, RTX 40xx)**, ngược lại fp16 + GradScaler.
+  PyTorch báo `is_bf16_supported()` là True cả trên T4 (cc 7.5) nhưng ở đó bf16 chỉ là giả lập: đo thực tế chậm hơn khoảng 4 lần
+  và tốn VRAM gấp 1,8 lần. `run.json` ghi `bf16_supported` theo đúng tiêu chí này.
+* Chạy dài trên VM: dùng hàng đợi (mục "Hàng đợi và chạy nền" bên dưới), hoặc
+  `nohup python scripts/train.py ... > train.out 2>&1 &` rồi `tail -f runs/*/train.log`.
+
+### Checkpoint: ghi cục bộ rồi copy nền lên Drive
+
+Ghi file 3 GB thẳng vào mount Drive làm treo huấn luyện 30 giây đến vài phút mỗi lần (GPU vẫn bị tính tiền). Vì vậy:
+
+* `--local-ckpt-dir /content/work/ckpt` (hoặc `$EXTQA_LOCAL_CKPT_DIR`, hoặc `training.local_checkpoint_dir`): checkpoint được ghi
+  vào ổ VM trước, rồi một luồng nền copy sang thư mục run trên Drive. Mỗi lúc chỉ một lệnh copy chạy (không bao giờ hai bản
+  copy của cùng một file song song); yêu cầu copy cũ chưa bắt đầu sẽ bị thay bằng bản mới hơn; file đích chỉ xuất hiện sau khi
+  kiểm tra đủ số byte (ghi vào `*.copying` rồi đổi tên). Cuối run, `flush()` chờ mọi bản copy xong và kiểm tra kích thước
+  trước khi tiến trình thoát.
+* Khi resume, nếu bản trên ổ VM mới hơn bản trên Drive (VM còn sống) thì dùng bản VM; VM mới thì dùng bản trên Drive.
+* `training.delete_last_checkpoint: true` (mặc định): sau khi run kết thúc thành công, xóa `checkpoints/last` (3,3 GB), giữ `best`
+  và `export` (khoảng 1,7 GB cho XLM-R base thay vì 5 GB). Đặt `false` nếu muốn giữ để huấn luyện tiếp.
+* `train_seconds`, throughput và ETA **không tính** thời gian đánh giá dev, ghi checkpoint và export; chúng được ghi riêng ở
+  `eval_seconds`, `checkpoint_seconds` trong `train_summary.json`.
+* Sau khi export, run đánh giá cả bản fp32 `best` và bản fp16 `export` trên cùng `training.export_check_examples` (mặc định 500)
+  câu dev và ghi `EXPORT CHECK ...` vào `train.log` và `export_check.json` để biết export không làm mất chất lượng.
+
+### Chế độ benchmark (đo tốc độ, không ghi gì)
+
+```bash
+python scripts/train.py --config configs/train/b_viquad_xlmr_base.yaml --no-checkpoint --set training.max_steps=200
+```
+
+`--no-checkpoint` (tương đương `training.save_checkpoints=false`) bỏ qua mọi thao tác ghi: không `last`, không `best`, không test cuối,
+không export. Log, `metrics.jsonl` và `run.json` vẫn có. Dùng khi chỉ muốn đo throughput / VRAM của một cấu hình.
+
+### Hàng đợi và chạy nền
+
+```bash
+nohup bash scripts/run_queue.sh \
+    configs/train/b_viquad_xlmr_base.yaml \
+    configs/train/b_viquad_mbert.yaml \
+    "train --config configs/train/d_viquad2_xlmr_base_noans.yaml --set run.seed=123" \
+    > /content/work/queue.out 2>&1 &
+cat /content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp/queue_status.txt
+```
+
+Mỗi mục là một đường dẫn `configs/...` (chạy `train.py --config`) hoặc `"<script> <tham số>"` (`train`, `evaluate`, `eda`, ...);
+`--file queue.txt` đọc thêm mục từ file (mỗi dòng một mục, `#` là chú thích). Chạy tuần tự, **mục nào lỗi thì ghi nhận và chạy tiếp
+mục sau**. `queue_status.txt` (trên Drive, mặc định `$EXTQA_RUNS_ROOT/queue_status.txt`) được ghi lại sau mỗi thay đổi:
+`PENDING`, `RUNNING`, `DONE`, `FAILED rc=...` kèm thư mục run. Stdout và stderr của từng mục (kể cả traceback) lưu ở
+`/content/work/queue_logs/` và được copy vào thư mục run của mục đó thành `stdout_stderr.log` khi mục kết thúc. Mã thoát 0 nếu
+mọi mục thành công.
 
 ### Resume khi VM bị thu hồi
 
@@ -131,22 +187,27 @@ python scripts/train.py --resume /content/drive/.../runs/btl_nlp/20261207-101500
 ```
 
 Run giữ nguyên config ban đầu (nên không cho `--set` khi `--resume`). Log được ghi nối tiếp, `run.json` thêm mục
-`resumes`. Test tự động kiểm tra: chạy dừng giữa epoch rồi resume cho ra đúng trọng số như chạy liền.
+`resumes` (có `previous_status` và `unclean_stop: true` nếu tiến trình trước bị `kill -9` / mất VM nên chưa kịp ghi trạng thái
+kết thúc; khi đó log in cảnh báo). Ctrl-C hoặc SIGTERM được bắt: `run.json` đổi ngay thành `status: interrupted` kèm `end_time`.
+Resume một run đã hoàn tất (đã xóa `last`) không huấn luyện lại, chỉ báo "already completed". Test tự động kiểm tra: chạy dừng giữa epoch rồi resume cho ra đúng trọng số như chạy liền.
 
 ## 5. Một run trông như thế nào (bằng chứng huấn luyện)
 
 ```text
 runs/20261207-101500-b_viquad_xlmr_base/
   train.log        timestamp | mức log | epoch, step, loss, lr, grad_norm, samples/s, tokens/s, VRAM, elapsed, ETA
-  metrics.jsonl    mỗi dòng một bản ghi JSON (train: loss/lr/throughput; dev, test/*: EM, F1, ...)
+  metrics.jsonl    mỗi dòng một bản ghi JSON hợp lệ (inf/nan, ví dụ grad_norm khi fp16 tràn số, được ghi là null)
   config.yaml      cấu hình đã giải quyết đầy đủ
   run.json         git commit (và dirty), GPU, python/torch/cuda, pip freeze, giờ bắt đầu/kết thúc, resumes
+  git_diff.patch   chỉ có khi cây git đang dirty: `git diff HEAD` lúc chạy (file chưa theo dõi nằm ở run.json `git_untracked`)
+  stdout_stderr.log  do run_queue.sh copy vào (stdout + stderr của tiến trình, có cả traceback)
   nvidia-smi.txt   trạng thái GPU lúc bắt đầu, resume, kết thúc
   tensorboard/     tensorboard --logdir runs
-  checkpoints/last/training_state.pt     để resume
+  checkpoints/last/training_state.pt     để resume (bị xóa khi run thành công, nếu delete_last_checkpoint)
   checkpoints/best/                      bundle fp32 của epoch có dev F1 cao nhất
   export/                                bundle fp16 (safetensors + tokenizer + meta) để mang đi
   train_summary.json, test_metrics.json  kết quả cuối
+  export_check.json                      so sánh fp32 best và fp16 export trên cùng tập dev
 ```
 
 Dòng log mẫu:
@@ -238,7 +299,7 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 180 test, không cần mạng (cần gradio mới chạy test demo)
+pytest                      # 216 test, không cần mạng (cần gradio mới chạy test demo)
 pytest -m network           # thêm 9 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT) và model nhỏ từ Hub
 ```
 

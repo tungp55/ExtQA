@@ -65,7 +65,12 @@ def main() -> int:
     data_root = resolve_data_root(args.data_root or config.data.root)
 
     run_logger = RunLogger(
-        output_root, config.run.name, config=config, kind="eval", use_tensorboard=False
+        output_root,
+        config.run.name,
+        config=config,
+        kind="eval",
+        use_tensorboard=False,
+        install_signal_handlers=True,
     )
     run_logger.info("Checkpoint: %s | data root: %s", args.ckpt, data_root)
     try:

@@ -39,7 +39,12 @@ def main() -> int:
     data_root = resolve_data_root(args.data_root or config.data_root)
 
     run_logger = RunLogger(
-        output_root, config.run.name, config=config, kind="eda", use_tensorboard=False
+        output_root,
+        config.run.name,
+        config=config,
+        kind="eda",
+        use_tensorboard=False,
+        install_signal_handlers=True,
     )
     try:
         run(config, run_logger, data_root)
