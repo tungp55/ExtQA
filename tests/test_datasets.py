@@ -237,8 +237,8 @@ def test_missing_ids_are_generated_and_duplicate_ids_are_made_unique(caplog):
     ]
     with caplog.at_level("WARNING"):
         examples = parse_squad_json(duplicated, "dup")
-    assert [e.id for e in examples] == ["a0-p0-1", "a1-p0-1"]
-    assert "not unique" in caplog.text
+    assert [e.id for e in examples] == ["a0-p0-q0-1", "a1-p0-q0-1"]
+    assert "duplicated" in caplog.text
 
 
 def test_viquad2_discovery_ignores_other_files_in_the_tar(tmp_path):
@@ -307,3 +307,71 @@ def test_viquad2_size_check_warns_on_the_synthetic_fixture(tmp_path, caplog):
     with caplog.at_level("WARNING"):
         load_examples(DataSourceConfig("viquad2-v1", "test"), tmp_path)
     assert "unexpected size" in caplog.text and "questions: expected 3814, found 6" in caplog.text
+
+
+def test_same_id_reused_inside_one_paragraph_is_made_unique(caplog):
+    """VlogQA: one paragraph per article, and several of its questions share one id."""
+    context = "Kho cá ở lửa nhỏ nhất. Cá kho để được 23 ngày."
+    shared = "uit_01__iRpYCRtl9BY_1_1"
+
+    def qa(question, text, identifier=shared):
+        return {
+            "id": identifier,
+            "question": question,
+            "answers": [{"text": text, "answer_start": context.index(text)}],
+        }
+
+    article = {
+        "paragraphs": [
+            {
+                "context": context,
+                "qas": [
+                    qa("Mức lửa nào?", "nhỏ nhất"),
+                    qa("Cá để được bao lâu?", "23 ngày", identifier="uit_01__iRpYCRtl9BY_1_2"),
+                    qa("Còn gì nữa?", "23 ngày"),
+                ],
+            }
+        ]
+    }
+    with caplog.at_level("WARNING"):
+        examples = parse_squad_json([article, {"paragraphs": []}], "vlogqa-v1:dev")
+
+    ids = [example.id for example in examples]
+    assert len(set(ids)) == 3
+    assert ids == [
+        "a0-p0-q0-uit_01__iRpYCRtl9BY_1_1",
+        "a0-p0-q1-uit_01__iRpYCRtl9BY_1_2",
+        "a0-p0-q2-uit_01__iRpYCRtl9BY_1_1",
+    ]
+    assert [e.extra["original_id"] for e in examples] == [shared, "uit_01__iRpYCRtl9BY_1_2", shared]
+    assert [e.extra["qa_index"] for e in examples] == [0, 1, 2]
+    assert "duplicated" in caplog.text
+    # the answers still belong to their own question
+    assert examples[0].answers[0].text == "nhỏ nhất" and examples[2].answers[0].text == "23 ngày"
+
+
+def test_unique_ids_are_left_untouched():
+    examples = parse_squad_json([make_article("A")], "x")
+    assert [e.id for e in examples] == ["A-0-0", "A-0-1", "A-1-0", "A-1-1"]
+    assert examples[0].extra["original_id"] == "A-0-0"
+
+
+def test_ids_stay_unique_through_the_real_loader(tmp_path):
+    folder = tmp_path / "vlogqa-v1"
+    folder.mkdir()
+    paragraph = {
+        "context": "Nguyên liệu là thịt bò.",
+        "qas": [
+            {
+                "id": "dup",
+                "question": f"Câu {i}?",
+                "answers": [{"text": "thịt bò", "answer_start": 14}],
+            }
+            for i in range(4)
+        ],
+    }
+    (folder / "dev.json").write_text(
+        json.dumps([{"paragraphs": [paragraph]}] * 3), encoding="utf-8"
+    )
+    examples = load_examples(DataSourceConfig("vlogqa-v1", "dev"), tmp_path)
+    assert len(examples) == 12 and len({e.id for e in examples}) == 12

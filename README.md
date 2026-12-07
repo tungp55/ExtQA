@@ -78,7 +78,7 @@ export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp 
 | Dataset | Định dạng | Cách dùng trong code |
 |---|---|---|
 | `viquad2-v1` | parquet HF (`train`, `validation`) | `train`/`dev` chia từ train **theo `title`** (không trùng bài), `test` = validation chính thức (split test gốc không có đáp án) |
-| `vlogqa-v1` | `train/dev/test.json`, **top level là một list** các bài (không có `id`, thường không có `title`); file `all-v1-0.json` (gộp mọi split) không bao giờ được đọc | transcript rất dài (trung bình ~3.100 từ); `id` được sinh `vlogqa-v1:<split>-a<bài>-p<đoạn>-q<câu>` |
+| `vlogqa-v1` | `train/dev/test.json`, **top level là một list** các bài (mỗi bài có một đoạn; thường không có `title`; `id` dạng `uit_01__<videoId>_<n>_<m>` nhưng **trùng nhau giữa các câu hỏi khác nhau**); file `all-v1-0.json` (gộp mọi split) không bao giờ được đọc | transcript rất dài (trung bình ~3.100 từ); khi có id trùng, mọi id được đổi thành `a<bài>-p<đoạn>-q<câu>-<id gốc>` (id gốc lưu ở `extra.original_id`); câu không có id được sinh `<dataset>:<split>-a<bài>-p<đoạn>-q<câu>` |
 | `xquad-vi-v1`, `mlqa-vi-v1` | SQuAD json `{"data": [...]}` | chỉ để test chéo dataset |
 | ViQuAD-Long | `jsonl` do `build_viquad_long.py` sinh ra | benchmark tổng hợp, có metadata độ dài và vị trí |
 
@@ -238,7 +238,7 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 177 test, không cần mạng (cần gradio mới chạy test demo)
+pytest                      # 180 test, không cần mạng (cần gradio mới chạy test demo)
 pytest -m network           # thêm 9 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT) và model nhỏ từ Hub
 ```
 

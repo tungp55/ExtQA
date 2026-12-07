@@ -254,9 +254,15 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
 
     * A question without answers is treated as impossible.
     * Broken answers (missing text / start) are skipped.
-    * A question without ``id`` (VlogQA) gets ``<dataset>-a<article>-p<paragraph>-q<question>``.
-    * If the ids found are not unique, every id is prefixed with its article and paragraph
-      position, because evaluation needs unique ids.
+    * A question without ``id`` gets ``<dataset>-a<article>-p<paragraph>-q<question>``.
+    * Ids must be unique because evaluation maps ``id -> prediction``. VlogQA reuses an id for
+      different questions of the same paragraph, so when any duplicate exists **every** id
+      becomes ``a<article>-p<paragraph>-q<question>-<original id>`` (the position triple is
+      unique by construction). The original id is kept in ``extra["original_id"]``.
+
+    Raises:
+        ValueError: if the ids are still not unique after this step (cannot happen unless the
+            file itself is malformed beyond repair).
     """
     examples: list[QAExample] = []
     skipped_answers = 0
@@ -290,6 +296,8 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
                         extra={
                             "article_index": article_index,
                             "paragraph_index": paragraph_index,
+                            "qa_index": qa_index,
+                            "original_id": str(raw_id),
                         },
                     )
                 )
@@ -300,12 +308,25 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
         )
 
     if len({example.id for example in examples}) != len(examples):
+        duplicates = len(examples) - len({example.id for example in examples})
         logger.warning(
-            "%s: question ids are not unique; prefixing them with their position", dataset_name
+            "%s: %d question ids are duplicated; prefixing every id with its position",
+            dataset_name,
+            duplicates,
         )
         for example in examples:
-            prefix = f"a{example.extra['article_index']}-p{example.extra['paragraph_index']}"
-            example.id = f"{prefix}-{example.id}"
+            position = (
+                f"a{example.extra['article_index']}"
+                f"-p{example.extra['paragraph_index']}"
+                f"-q{example.extra['qa_index']}"
+            )
+            example.id = f"{position}-{example.extra['original_id']}"
+
+    distinct = len({example.id for example in examples})
+    if distinct != len(examples):
+        raise ValueError(
+            f"{dataset_name}: ids are not unique ({distinct} distinct of {len(examples)})"
+        )
     return examples
 
 
