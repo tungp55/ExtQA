@@ -2,7 +2,7 @@
 # Run: python scripts/train.py --config configs/train/b_viquad_xlmr_large.yaml
 run:
   name: b_viquad_xlmr_large
-  output_root: runs          # on the VM: --output-root /content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/BTL_NLP
+  output_root: runs          # on the VM: --output-root /content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp
   seed: 42
 
 data:

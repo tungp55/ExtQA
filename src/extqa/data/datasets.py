@@ -234,25 +234,38 @@ def _to_list(value: Any) -> list:
     return list(value)
 
 
-def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
-    """Parse a SQuAD-v1 style JSON object defensively.
+def squad_articles(content: Any, dataset_name: str = "dataset") -> list[dict]:
+    """The list of articles of a SQuAD-style JSON object.
 
-    Accepted shapes: ``{"data": [article, ...]}`` or a bare list of articles, where an
-    article is ``{"title"?, "paragraphs": [{"context", "qas": [...]}]}``. A question without
-    answers is treated as impossible. Broken answers (missing text / start) are skipped.
+    Two top-level shapes occur in our datasets: ``{"data": [article, ...]}`` (XQuAD, MLQA) and a
+    bare ``[article, ...]`` list (VlogQA).
     """
     articles = content.get("data") if isinstance(content, dict) else content
     if not isinstance(articles, list):
-        raise ValueError(f"{dataset_name}: expected a list of articles under 'data'")
+        raise ValueError(f"{dataset_name}: expected a list of articles (top level or under 'data')")
+    return articles
 
+
+def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
+    """Parse a SQuAD-v1 style JSON object defensively.
+
+    An article is ``{"title"?, "paragraphs": [{"context", "qas": [...]}]}`` and a question is
+    ``{"question", "answers": [{"text", "answer_start"}], "id"?}``. Rules:
+
+    * A question without answers is treated as impossible.
+    * Broken answers (missing text / start) are skipped.
+    * A question without ``id`` (VlogQA) gets ``<dataset>-a<article>-p<paragraph>-q<question>``.
+    * If the ids found are not unique, every id is prefixed with its article and paragraph
+      position, because evaluation needs unique ids.
+    """
     examples: list[QAExample] = []
     skipped_answers = 0
 
-    for article_index, article in enumerate(articles):
+    for article_index, article in enumerate(squad_articles(content, dataset_name)):
         title = str(article.get("title") or f"article-{article_index}")
         for paragraph_index, paragraph in enumerate(article.get("paragraphs", [])):
             context = paragraph["context"]
-            for qa in paragraph.get("qas", []):
+            for qa_index, qa in enumerate(paragraph.get("qas", [])):
                 answers: list[Answer] = []
                 for raw in qa.get("answers", []) or []:
                     text, start = raw.get("text"), raw.get("answer_start")
@@ -261,16 +274,23 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
                         continue
                     answers.append(Answer(str(text), int(start)))
 
+                raw_id = qa.get("id")
+                if raw_id is None:
+                    raw_id = f"{dataset_name}-a{article_index}-p{paragraph_index}-q{qa_index}"
+
                 is_impossible = bool(qa.get("is_impossible", len(answers) == 0))
                 examples.append(
                     QAExample(
-                        id=str(qa["id"]),
+                        id=str(raw_id),
                         title=title,
                         context=context,
                         question=qa["question"],
                         answers=[] if is_impossible else answers,
                         is_impossible=is_impossible,
-                        extra={"paragraph_index": paragraph_index},
+                        extra={
+                            "article_index": article_index,
+                            "paragraph_index": paragraph_index,
+                        },
                     )
                 )
 
@@ -278,13 +298,57 @@ def parse_squad_json(content: Any, dataset_name: str) -> list[QAExample]:
         logger.warning(
             "%s: skipped %d answers without text/answer_start", dataset_name, skipped_answers
         )
+
+    if len({example.id for example in examples}) != len(examples):
+        logger.warning(
+            "%s: question ids are not unique; prefixing them with their position", dataset_name
+        )
+        for example in examples:
+            prefix = f"a{example.extra['article_index']}-p{example.extra['paragraph_index']}"
+            example.id = f"{prefix}-{example.id}"
     return examples
+
+
+@dataclass(frozen=True)
+class ExpectedCounts:
+    """Known size of an official split, used as a sanity check after loading.
+
+    A field left as ``None`` is not checked. ``articles`` counts articles of a SQuAD json file;
+    ``titles`` counts distinct titles of a parquet file.
+    """
+
+    articles: int | None = None
+    questions: int | None = None
+    titles: int | None = None
+    impossible: int | None = None
+
+
+def check_expected_counts(
+    label: str, actual: dict[str, int], expected: ExpectedCounts | None
+) -> list[str]:
+    """Warn (never fail) when a loaded split does not have the documented size.
+
+    Returns the list of mismatch messages (empty when everything matches), which is also logged.
+    """
+    if expected is None:
+        return []
+    problems = []
+    for name in ("articles", "questions", "titles", "impossible"):
+        wanted = getattr(expected, name)
+        if wanted is not None and actual.get(name) != wanted:
+            problems.append(f"{name}: expected {wanted}, found {actual.get(name)}")
+    for problem in problems:
+        logger.warning(
+            "%s: unexpected size (%s). Is this the intended dataset version?", label, problem
+        )
+    return problems
 
 
 class SquadJsonLoader(QADatasetLoader):
     """Base class for datasets stored as SQuAD-style JSON files (one file per split)."""
 
-    split_files: ClassVar[dict[str, str]] = {}
+    split_files: ClassVar[dict[str, str]] = {}  # split -> exact file name
+    expected_counts: ClassVar[dict[str, ExpectedCounts]] = {}  # split -> documented size
 
     def available_splits(self) -> tuple[str, ...]:
         return tuple(self.split_files)
@@ -295,19 +359,33 @@ class SquadJsonLoader(QADatasetLoader):
         logger.info("Reading %s", path)
         with open(path, "r", encoding="utf-8") as handle:
             content = json.load(handle)
-        return parse_squad_json(content, dataset_name=f"{self.folder.name}:{split}")
+        label = f"{self.folder.name}:{split}"
+        examples = parse_squad_json(content, dataset_name=label)
+        actual = {"articles": len(squad_articles(content, label)), "questions": len(examples)}
+        check_expected_counts(label, actual, self.expected_counts.get(split))
+        return examples
 
 
 class VlogQALoader(SquadJsonLoader):
-    """VlogQA: long transcripts of cooking / travel videos (SQuAD-v1 style)."""
+    """VlogQA: long transcripts of cooking / travel videos.
+
+    The top level of each file is a *list* of articles. The folder also holds ``all-v1-0.json``
+    (all splits together); it is never read because only the exact split file names are looked up.
+    """
 
     split_files = {"train": "train.json", "dev": "dev.json", "test": "test.json"}
+    expected_counts = {
+        "train": ExpectedCounts(articles=950, questions=8386),
+        "dev": ExpectedCounts(articles=120, questions=999),
+        "test": ExpectedCounts(articles=160, questions=1062),
+    }
 
 
 class XQuADViLoader(SquadJsonLoader):
     """XQuAD Vietnamese: 1190 questions, test only."""
 
     split_files = {"test": "xquad.vi.json"}
+    expected_counts = {"test": ExpectedCounts(articles=48, questions=1190)}
 
 
 class MLQAViLoader(SquadJsonLoader):
@@ -316,6 +394,10 @@ class MLQAViLoader(SquadJsonLoader):
     split_files = {
         "dev": "dev-context-vi-question-vi.json",
         "test": "test-context-vi-question-vi.json",
+    }
+    expected_counts = {
+        "dev": ExpectedCounts(articles=228, questions=511),
+        "test": ExpectedCounts(articles=2454, questions=5495),
     }
 
 
@@ -330,6 +412,11 @@ class ViQuAD2Loader(QADatasetLoader):
     """
 
     splits = ("train", "dev", "test", "official_train")
+    # parquet name -> documented size (the carved train / dev parts are derived from "train")
+    expected_counts: ClassVar[dict[str, ExpectedCounts]] = {
+        "train": ExpectedCounts(questions=28454, titles=138, impossible=9216),
+        "validation": ExpectedCounts(questions=3814, titles=19, impossible=1161),
+    }
 
     def load(self, split: str) -> list[QAExample]:
         self._check_split(split)
@@ -376,6 +463,13 @@ class ViQuAD2Loader(QADatasetLoader):
                     extra={"uit_id": str(row.get("uit_id", ""))},
                 )
             )
+
+        actual = {
+            "questions": len(examples),
+            "titles": len({example.title for example in examples}),
+            "impossible": sum(example.is_impossible for example in examples),
+        }
+        check_expected_counts(f"{self.folder.name}:{name}", actual, self.expected_counts.get(name))
         return examples
 
 

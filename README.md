@@ -61,10 +61,10 @@ pytest                                 # kiểm tra cài đặt
 **Colab VM**: Python và torch có sẵn, chỉ cài thêm gói thiếu:
 
 ```bash
-cd /content/work/projects/BTL_NLP
+cd /content/work/projects/btl_nlp
 pip install -r requirements.txt && pip install -e . --no-deps
 bash scripts/prepare_data_vm.sh        # Drive -> ổ VM, kiểm tra sha256, giải nén vào /content/work/data
-export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/BTL_NLP   # nơi ghi runs
+export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp   # nơi ghi runs
 ```
 
 `prepare_data_vm.sh` copy `data.tar` từ Drive sang **ổ của VM** (không qua máy của bạn), so sha256 với
@@ -78,12 +78,14 @@ export EXTQA_RUNS_ROOT=/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/BTL_NLP 
 | Dataset | Định dạng | Cách dùng trong code |
 |---|---|---|
 | `viquad2-v1` | parquet HF (`train`, `validation`) | `train`/`dev` chia từ train **theo `title`** (không trùng bài), `test` = validation chính thức (split test gốc không có đáp án) |
-| `vlogqa-v1` | SQuAD json `train/dev/test.json` | transcript rất dài (trung bình ~3.100 từ) |
-| `xquad-vi-v1`, `mlqa-vi-v1` | SQuAD json | chỉ để test chéo dataset |
+| `vlogqa-v1` | `train/dev/test.json`, **top level là một list** các bài (không có `id`, thường không có `title`); file `all-v1-0.json` (gộp mọi split) không bao giờ được đọc | transcript rất dài (trung bình ~3.100 từ); `id` được sinh `vlogqa-v1:<split>-a<bài>-p<đoạn>-q<câu>` |
+| `xquad-vi-v1`, `mlqa-vi-v1` | SQuAD json `{"data": [...]}` | chỉ để test chéo dataset |
 | ViQuAD-Long | `jsonl` do `build_viquad_long.py` sinh ra | benchmark tổng hợp, có metadata độ dài và vị trí |
 
 Mọi nguồn được đưa về `QAExample(id, title, context, question, answers[(text, start)], is_impossible, extra)`.
-Khi nạp, `answer_start` được kiểm tra: lệch thì sửa về lần xuất hiện gần nhất của đáp án, không tìm thấy thì bỏ.
+Sau khi nạp, loader so số lượng với số liệu đã biết của từng split (ví dụ VlogQA train 950 bài / 8.386 câu, ViQuAD2
+validation 3.814 dòng / 19 title / 1.161 impossible, XQuAD-vi 48 bài / 1.190 câu, MLQA-vi dev 228 / 511 và test 2.454 / 5.495)
+và **chỉ cảnh báo** trong log khi lệch (dữ liệu sai phiên bản), không dừng chương trình. Khi nạp, `answer_start` được kiểm tra: lệch thì sửa về lần xuất hiện gần nhất của đáp án, không tìm thấy thì bỏ.
 Số liệu kiểm tra này nằm trong log và trong báo cáo EDA.
 
 ## 4. Chạy thí nghiệm
@@ -125,7 +127,7 @@ Cuối mỗi epoch (và mỗi `save_every_steps` nếu đặt) trainer ghi `chec
 Chỉ giữ **một** `last` và **một** `best`. Tiếp tục:
 
 ```bash
-python scripts/train.py --resume /content/drive/.../runs/BTL_NLP/20261207-101500-b_viquad_xlmr_base
+python scripts/train.py --resume /content/drive/.../runs/btl_nlp/20261207-101500-b_viquad_xlmr_base
 ```
 
 Run giữ nguyên config ban đầu (nên không cho `--set` khi `--resume`). Log được ghi nối tiếp, `run.json` thêm mục

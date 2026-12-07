@@ -166,3 +166,144 @@ def test_split_by_group_properties():
     assert split_by_group(items, 0.2, 2, lambda item: item[0]) != (rest, held)
     with pytest.raises(ValueError):
         split_by_group(items, 1.5, 1, lambda item: item[0])
+
+
+# --------------------------------------------------------------------------- #
+# Real on-disk layouts (as packaged in the data.tar files on Drive)
+# --------------------------------------------------------------------------- #
+
+
+def vlogqa_article(index, n_questions=2):
+    """VlogQA style: no title, no question ids, answers with answer_start."""
+    context = f"Video {index} nói về món ăn số {index}. Nguyên liệu chính là thịt bò."
+    qas = []
+    for _ in range(n_questions):
+        qas.append(
+            {
+                "question": f"Nguyên liệu chính của video {index} là gì?",
+                "answers": [{"text": "thịt bò", "answer_start": context.index("thịt bò")}],
+            }
+        )
+    return {"paragraphs": [{"context": context, "qas": qas}]}
+
+
+def test_vlogqa_top_level_list_without_ids_and_decoy_file(tmp_path):
+    folder = tmp_path / "vlogqa-v1"
+    folder.mkdir()
+    for split, n_articles in (("train", 5), ("dev", 2), ("test", 3)):
+        articles = [vlogqa_article(i) for i in range(n_articles)]
+        (folder / f"{split}.json").write_text(
+            json.dumps(articles, ensure_ascii=False), encoding="utf-8"
+        )
+    # all-v1-0.json holds every split together; it must never be read as a split
+    everything = [vlogqa_article(i) for i in range(100, 130)]
+    (folder / "all-v1-0.json").write_text(
+        json.dumps(everything, ensure_ascii=False), encoding="utf-8"
+    )
+    (folder / "README.md").write_text("docs")
+
+    for split, n_questions in (("train", 10), ("dev", 4), ("test", 6)):
+        examples = load_examples(DataSourceConfig("vlogqa-v1", split), tmp_path)
+        assert len(examples) == n_questions
+        assert len({e.id for e in examples}) == n_questions  # ids were generated and are unique
+        assert all(not e.is_impossible and e.answers[0].text == "thịt bò" for e in examples)
+        assert max(int(e.context.split()[1]) for e in examples) < 100  # nothing from all-v1-0.json
+
+
+def test_parse_accepts_list_and_data_dict_with_the_same_result():
+    articles = [make_article("A"), make_article("B")]
+    from_dict = parse_squad_json({"version": "1.1", "data": articles}, "x")
+    from_list = parse_squad_json(articles, "x")
+    assert from_dict == from_list and len(from_list) == 8
+    with pytest.raises(ValueError, match="list of articles"):
+        parse_squad_json({"no": "data"}, "x")
+
+
+def test_missing_ids_are_generated_and_duplicate_ids_are_made_unique(caplog):
+    paragraph = {
+        "context": "Hà Nội là thủ đô.",
+        "qas": [
+            {"question": "Gì?", "answers": [{"text": "Hà Nội", "answer_start": 0}]},
+            {"id": "same", "question": "Ai?", "answers": [{"text": "Hà Nội", "answer_start": 0}]},
+        ],
+    }
+    generated = parse_squad_json([{"paragraphs": [paragraph]}], "vlogqa-v1:train")
+    assert generated[0].id == "vlogqa-v1:train-a0-p0-q0"
+    assert generated[1].id == "same"
+
+    duplicated = [
+        {"paragraphs": [{"context": "c", "qas": [{"id": "1", "question": "q", "answers": []}]}]},
+        {"paragraphs": [{"context": "c", "qas": [{"id": "1", "question": "q", "answers": []}]}]},
+    ]
+    with caplog.at_level("WARNING"):
+        examples = parse_squad_json(duplicated, "dup")
+    assert [e.id for e in examples] == ["a0-p0-1", "a1-p0-1"]
+    assert "not unique" in caplog.text
+
+
+def test_viquad2_discovery_ignores_other_files_in_the_tar(tmp_path):
+    root = tmp_path / "viquad2-v1"
+    write_viquad_parquet(tmp_path, "train", ["a", "b", "c", "d"])
+    write_viquad_parquet(tmp_path, "validation", ["x"])
+    write_viquad_parquet(tmp_path, "test", ["unlabelled"])  # official test parquet: never used
+    for decoy in ("README.md", ".gitattributes", "process_viquad.py"):
+        (root / decoy).write_text("# not data")
+
+    test = load_examples(DataSourceConfig("viquad2-v1", "test"), tmp_path)
+    assert {e.title for e in test} == {"x"}  # validation parquet, not the test parquet
+    official = load_examples(
+        DataSourceConfig("viquad2-v1", "dev", options={"dev_fraction": 0.3}), tmp_path
+    )
+    assert official and "x" not in {e.title for e in official}
+
+
+def test_expected_counts_warn_on_mismatch_and_stay_silent_on_match(tmp_path, caplog):
+    from extqa.data.datasets import ExpectedCounts, VlogQALoader, check_expected_counts
+
+    folder = tmp_path / "vlogqa-v1"
+    folder.mkdir()
+    articles = [vlogqa_article(i) for i in range(3)]  # 3 articles, 6 questions
+    (folder / "train.json").write_text(json.dumps(articles, ensure_ascii=False), encoding="utf-8")
+
+    # documented sizes of the real VlogQA train (950 / 8386) do not match this toy file: warn, do not fail
+    with caplog.at_level("WARNING"):
+        examples = VlogQALoader(folder).load("train")
+    assert len(examples) == 6
+    assert "unexpected size" in caplog.text and "articles: expected 950, found 3" in caplog.text
+    assert "questions: expected 8386, found 6" in caplog.text
+
+    class ToyVlogQA(VlogQALoader):
+        expected_counts = {"train": ExpectedCounts(articles=3, questions=6)}
+
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        ToyVlogQA(folder).load("train")
+    assert "unexpected size" not in caplog.text
+
+    assert check_expected_counts("x", {"questions": 5}, None) == []
+    assert check_expected_counts("x", {"questions": 5}, ExpectedCounts(questions=5)) == []
+    assert (
+        len(check_expected_counts("x", {"questions": 4}, ExpectedCounts(questions=5, titles=1)))
+        == 2
+    )
+
+
+def test_documented_dataset_sizes_are_registered():
+    from extqa.data.datasets import MLQAViLoader, ViQuAD2Loader, VlogQALoader, XQuADViLoader
+
+    assert VlogQALoader.expected_counts["train"].questions == 8386
+    assert VlogQALoader.expected_counts["dev"].articles == 120
+    assert VlogQALoader.expected_counts["test"].questions == 1062
+    assert XQuADViLoader.expected_counts["test"].questions == 1190
+    assert MLQAViLoader.expected_counts["dev"].articles == 228
+    assert MLQAViLoader.expected_counts["test"].questions == 5495
+    assert ViQuAD2Loader.expected_counts["validation"].questions == 3814
+    assert ViQuAD2Loader.expected_counts["validation"].impossible == 1161
+    assert ViQuAD2Loader.expected_counts["train"].titles == 138
+
+
+def test_viquad2_size_check_warns_on_the_synthetic_fixture(tmp_path, caplog):
+    write_viquad_parquet(tmp_path, "validation", ["a", "b"])
+    with caplog.at_level("WARNING"):
+        load_examples(DataSourceConfig("viquad2-v1", "test"), tmp_path)
+    assert "unexpected size" in caplog.text and "questions: expected 3814, found 6" in caplog.text

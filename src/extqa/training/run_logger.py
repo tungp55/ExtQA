@@ -265,7 +265,7 @@ class RunLogger:
             "run_id": self.run_id,
             "name": self.name,
             "kind": self.kind,
-            "project": "BTL_NLP",
+            "project": "btl_nlp",
             "status": "running",
             "start_time": now,
             "end_time": None,
