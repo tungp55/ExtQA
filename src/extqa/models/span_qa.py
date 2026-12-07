@@ -31,7 +31,7 @@ import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file, save_file
 from torch import nn
-from transformers import AutoConfig, AutoModel
+from transformers import AutoConfig, AutoModel, LongformerConfig, LongformerModel
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,79 @@ MODEL_META_FILE = "extqa_model.json"
 _MODELS_WITH_POOLER = {"bert", "roberta", "xlm-roberta", "longformer", "camembert"}
 # RoBERTa-style models reserve two position ids for padding, so usable length is 2 smaller.
 _PADDING_OFFSET_MODELS = {"roberta", "xlm-roberta", "longformer", "camembert"}
+
+
+def _is_longformer_in_disguise(config: Any) -> bool:
+    """True for Longformer checkpoints published with an ``xlm-roberta`` config.
+
+    ``markussagen/xlm-roberta-longformer-base-4096`` was converted with the original Longformer
+    scripts: its ``config.json`` says ``model_type: xlm-roberta`` (so ``AutoModel`` would build a
+    plain *dense* XLM-R with 4098 positions) but it carries ``attention_window`` and the
+    ``*_global`` projections of Longformer attention, stored under the prefix ``roberta.``.
+    """
+    return (
+        config.model_type != "longformer" and getattr(config, "attention_window", None) is not None
+    )
+
+
+def _checkpoint_state_dict(name_or_path: str) -> dict[str, torch.Tensor]:
+    """Load ``model.safetensors`` or ``pytorch_model.bin`` from a local folder or the Hub."""
+    folder = Path(name_or_path)
+    for filename in ("model.safetensors", "pytorch_model.bin"):
+        if folder.is_dir():
+            path = folder / filename
+            if not path.exists():
+                continue
+        else:
+            from huggingface_hub import hf_hub_download
+            from huggingface_hub.utils import EntryNotFoundError
+
+            try:
+                path = Path(hf_hub_download(name_or_path, filename))
+            except EntryNotFoundError:
+                continue
+        if filename.endswith(".safetensors"):
+            return load_file(str(path))
+        return torch.load(path, map_location="cpu", weights_only=True)
+    raise FileNotFoundError(f"No model.safetensors / pytorch_model.bin found for {name_or_path}")
+
+
+def load_longformer_encoder(name_or_path: str) -> nn.Module:
+    """Build a real ``LongformerModel`` and fill it from a "Longformer in disguise" checkpoint.
+
+    The checkpoint keys start with ``roberta.`` (and include an ``lm_head``); both are
+    removed. Any weight that stays un-initialised raises an error instead of being silently
+    random.
+    """
+    source = AutoConfig.from_pretrained(name_or_path).to_dict()
+    source.pop("model_type", None)
+    source.pop("architectures", None)
+    config = LongformerConfig.from_dict(source)
+    encoder = LongformerModel(config, add_pooling_layer=False)
+
+    state: dict[str, torch.Tensor] = {}
+    for key, tensor in _checkpoint_state_dict(name_or_path).items():
+        if key.startswith("lm_head.") or ".pooler." in key or key.startswith("pooler."):
+            continue
+        if key.endswith("position_ids"):
+            continue  # re-creatable buffer; not every transformers version keeps it in the state dict
+        for prefix in ("roberta.", "longformer."):
+            if key.startswith(prefix):
+                key = key[len(prefix) :]
+        state[key] = tensor
+
+    missing, unexpected = encoder.load_state_dict(state, strict=False)
+    missing = [key for key in missing if not key.endswith("position_ids")]
+    if missing or unexpected:
+        raise RuntimeError(
+            f"Longformer checkpoint does not match: missing={missing[:5]} unexpected={unexpected[:5]}"
+        )
+    logger.info(
+        "Loaded Longformer encoder from %s (attention window %s)",
+        name_or_path,
+        config.attention_window[0],
+    )
+    return encoder
 
 
 @dataclass
@@ -150,6 +223,9 @@ class SpanQAModel(nn.Module):
     ) -> "SpanQAModel":
         """Download (or read from cache) a pretrained encoder and attach a fresh QA head."""
         config = AutoConfig.from_pretrained(name_or_path)
+        if _is_longformer_in_disguise(config):
+            return cls(load_longformer_encoder(name_or_path), head_dropout=head_dropout)
+
         kwargs: dict[str, Any] = {}
         if config.model_type in _MODELS_WITH_POOLER:
             kwargs["add_pooling_layer"] = False

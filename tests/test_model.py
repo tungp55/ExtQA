@@ -116,3 +116,50 @@ def test_bundle_round_trip_with_tokenizer(
     assert bundle.encoder.count_tokens("Hà Nội là thủ đô") == bert_encoder.count_tokens(
         "Hà Nội là thủ đô"
     )
+
+
+def test_longformer_in_disguise_checkpoint_is_loaded_into_a_real_longformer(tmp_path):
+    """The markussagen XLM-R Longformer ships an `xlm-roberta` config and `roberta.*` weight names."""
+    from transformers import LongformerConfig, LongformerModel
+
+    from extqa.models.span_qa import _is_longformer_in_disguise, load_longformer_encoder
+
+    torch.manual_seed(0)
+    config = LongformerConfig(
+        vocab_size=300,
+        hidden_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        intermediate_size=64,
+        max_position_embeddings=130,
+        attention_window=[16, 16],
+        pad_token_id=1,
+        type_vocab_size=1,
+    )
+    original = LongformerModel(config, add_pooling_layer=False)
+
+    # Re-create the published layout: roberta.* names, an lm_head, and an xlm-roberta config.
+    state = {f"roberta.{key}": value for key, value in original.state_dict().items()}
+    state["lm_head.dense.weight"] = torch.zeros(32, 32)
+    state["roberta.embeddings.position_ids"] = torch.arange(130).unsqueeze(0)
+    torch.save(state, tmp_path / "pytorch_model.bin")
+    published = config.to_dict()
+    published.update(model_type="xlm-roberta", architectures=["LongModelForMaskedLM"])
+    (tmp_path / "config.json").write_text(json.dumps(published))
+
+    from transformers import AutoConfig
+
+    assert _is_longformer_in_disguise(AutoConfig.from_pretrained(tmp_path))
+    encoder = load_longformer_encoder(str(tmp_path))
+    assert type(encoder).__name__ == "LongformerModel"
+    for key, value in original.state_dict().items():
+        assert torch.equal(encoder.state_dict()[key], value), key
+
+    model = SpanQAModel.from_pretrained_encoder(str(tmp_path))
+    assert model.max_sequence_length == 128  # 130 positions minus the 2 reserved for padding
+
+    # a truncated checkpoint must fail loudly instead of leaving random weights
+    del state["roberta.encoder.layer.1.attention.self.query.weight"]
+    torch.save(state, tmp_path / "pytorch_model.bin")
+    with pytest.raises(RuntimeError, match="missing"):
+        load_longformer_encoder(str(tmp_path))

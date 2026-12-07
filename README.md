@@ -224,6 +224,11 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
   `features.negative_keep_prob` để cân bằng.
 * PhoBERT: span bám ranh giới từ (xem mục 7); pyvi chậm (vài phút cho vài nghìn ngữ cảnh), ngữ cảnh được cache theo
   từng ngữ cảnh nên các câu hỏi chung ngữ cảnh chỉ tách từ một lần.
+* `markussagen/xlm-roberta-longformer-base-4096` có `config.json` ghi `model_type: xlm-roberta` (nên `AutoModel` sẽ tạo
+  XLM-R attention dày, **không phải** Longformer) và tên trọng số bắt đầu bằng `roberta.`. `SpanQAModel.from_pretrained_encoder`
+  tự nhận ra (có `attention_window`), dựng `LongformerModel` thật, bỏ tiền tố `roberta.` và `lm_head`, và báo lỗi nếu
+  còn trọng số nào không được nạp (không để khởi tạo ngẫu nhiên âm thầm). Cơ chế này đã test bằng checkpoint giả cùng định
+  dạng; chưa chạy với file trọng số thật 1,1 GB.
 * Longformer / mmBERT cho đầu vào dài cần `gradient_checkpointing` và batch nhỏ; chưa chạy thử trên GPU thật. Cấu hình
   hyperparameter là điểm xuất phát, chưa tinh chỉnh.
 * Đo latency chỉ có nghĩa khi cùng phần cứng, `latency_mode: true` (mỗi lần một câu hỏi, có warm-up).
