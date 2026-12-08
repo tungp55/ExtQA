@@ -176,6 +176,60 @@ mục sau**. `queue_status.txt` (trên Drive, mặc định `$EXTQA_RUNS_ROOT/qu
 `/content/work/queue_logs/` và được copy vào thư mục run của mục đó thành `stdout_stderr.log` khi mục kết thúc. Mã thoát 0 nếu
 mọi mục thành công.
 
+### Tự dọn và tự dừng VM khi hàng đợi xong (không cần `colab` CLI)
+
+Đăng nhập `colab` CLI hết hạn sau khoảng 16 giờ (chính sách phiên của Workspace, không đổi được), nên hàng đợi dài không được
+dựa vào `colab stop` ở cuối. Thay vào đó hàng đợi tự dọn **ngay trên VM**:
+
+| Thành phần | Việc làm |
+|---|---|
+| `scripts/sync_loop.sh` | mỗi 15 phút `rclone copy` các file run đã xong (`--min-age 2m`) sang Drive. Ghi pid vào `/content/work/sync.pid` |
+| `scripts/run_queue.sh --finalize` | khi hàng đợi kết thúc **vì bất kỳ lý do nào** (xong, mục lỗi, SIGTERM/SIGINT, abort do `set -u`) chạy `scripts/queue_finalize.sh` từ một `trap EXIT`. SIGKILL là trường hợp duy nhất không bắt được |
+| `scripts/queue_finalize.sh` | (a) dừng vòng sync; (b) `rclone copy` lần cuối toàn bộ thư mục runs, **không** có `--min-age`, thử lại tối đa 3 lần; (c) `rclone check --one-way`, ghi `finalize_status.txt` rồi upload nó lên Drive (`runs/btl_nlp/finalize_status.txt`); (d) xóa `rclone.conf` và token Hugging Face (`shred -u`, không được thì `rm`); (e) ghi file cờ `/content/work/QUEUE_DONE` |
+| `scripts/colab_autostop.py` | luồng canh **bên trong kernel Jupyter**: thấy `QUEUE_DONE` thì gọi `google.colab.runtime.unassign()`, không được thì POST thẳng tới `http://$TBE_RUNTIME_ADDR/unassign` (chính là lời gọi mà hàm trên thực hiện trước tiên). Không được cả hai thì chỉ ghi log và để VM idle (Colab sẽ tự thu hồi, lúc đó bí mật đã bị xóa). Log ở `/content/work/autostop.log` |
+
+Lý do luồng canh phải nằm trong kernel: `runtime.unassign()` kết thúc bằng một lời gọi qua kênh frontend của notebook, mà một tiến
+trình bash chạy nền không có. Phòng hờ kernel bị khởi động lại, `queue_finalize.sh` cũng tự POST tới runtime manager nếu 5 phút
+sau khi ghi `QUEUE_DONE` mà VM vẫn còn sống.
+
+**An toàn.** `--finalize` mặc định TẮT (nó xóa thông tin đăng nhập; chạy nhầm trên máy của bạn sẽ xóa `~/.config/rclone/rclone.conf`).
+Nếu bước copy hoặc check cuối **không** xác nhận được kết quả đã lên Drive thì bí mật vẫn bị xóa nhưng VM **không** bị giải phóng
+(kết quả chỉ còn trên ổ VM; `finalize_status.txt` ghi `verdict: SYNC_INCOMPLETE`). Ép giải phóng bằng
+`FINALIZE_SHUTDOWN_ON_FAILED_SYNC=1`. Gỡ lỗi mà không tắt VM: `--no-shutdown` (hoặc `FINALIZE_NO_SHUTDOWN=1`), khi đó chỉ ghi
+`QUEUE_CLEANED`, không ghi `QUEUE_DONE`.
+
+Cách khởi chạy (mỗi khối là một lần `colab exec`; chỉ đưa mục `[gdrive]` của `rclone.conf` lên VM qua stdin, không bao giờ đưa `[gmail]`):
+
+```python
+# 1) Cell Python, chạy TRƯỚC: cài luồng canh trong kernel (xóa file cờ cũ nếu còn)
+import importlib.util
+spec = importlib.util.spec_from_file_location(
+    "colab_autostop", "/content/work/btl_nlp/scripts/colab_autostop.py")
+autostop = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(autostop)
+autostop.start()          # luồng daemon; ghi "armed" vào /content/work/autostop.log
+```
+
+```bash
+%%bash
+# 2) Vòng sync + hàng đợi (có finalizer)
+cd /content/work/btl_nlp
+rm -f /content/work/QUEUE_DONE /content/work/QUEUE_CLEANED /content/work/STOP_SYNC
+mkdir -p /content/work/runs /content/work/ckpt /content/logs
+export EXTQA_RUNS_ROOT=/content/work/runs EXTQA_LOCAL_CKPT_DIR=/content/work/ckpt EXTQA_DATA_ROOT=/content/work/data
+export HF_HUB_DISABLE_PROGRESS_BARS=1
+nohup bash scripts/sync_loop.sh > /dev/null 2>&1 &
+nohup bash scripts/run_queue.sh --finalize \
+    configs/train/b_viquad_xlmr_base.yaml \
+    configs/train/vlogqa_xlmr_base.yaml \
+    > /content/work/queue.out 2>&1 &
+echo $! > /content/work/queue.pid
+```
+
+Kiểm tra giữa chừng: `tail /content/work/autostop.log` (phải có dòng `armed ... TBE_RUNTIME_ADDR set`), `tail /content/logs/sync.log`.
+Đừng khởi động lại kernel sau khi đã cài luồng canh. Sau khi VM tự biến mất, kiểm tra từ máy của bạn (không cần CLI):
+`rclone cat gdrive:CaoHoc2026/WORKSPACE/runs/btl_nlp/finalize_status.txt` (phải có `verdict: SYNC_OK`), rồi archive sang `gmail:` như thường lệ.
+
 ### Resume khi VM bị thu hồi
 
 Cuối mỗi epoch (và mỗi `save_every_steps` nếu đặt) trainer ghi `checkpoints/last/training_state.pt`
@@ -299,7 +353,7 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 216 test, không cần mạng (cần gradio mới chạy test demo)
+pytest                      # 245 test, không cần mạng (cần gradio mới chạy test demo)
 pytest -m network           # thêm 9 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT) và model nhỏ từ Hub
 ```
 

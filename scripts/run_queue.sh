@@ -24,13 +24,20 @@
 #   --output-root DIR   default $EXTQA_RUNS_ROOT or /content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp
 #   --status-file FILE  default <output root>/queue_status.txt
 #   --log-dir DIR       default /content/work/queue_logs
-# Environment: PYTHON_BIN (default python)
+#   --finalize          when the queue ends for ANY reason (done, failed items, SIGTERM/SIGINT, abort),
+#                       run scripts/queue_finalize.sh from an EXIT trap: stop the sync loop, final copy
+#                       of the runs to Drive + rclone check, delete rclone.conf and the HF token, then
+#                       release the VM (sentinel read by scripts/colab_autostop.py in the kernel).
+#                       Also enabled by QUEUE_FINALIZE=1. OFF by default: it deletes credentials.
+#   --no-shutdown       with --finalize: clean up but keep the VM (debugging); = FINALIZE_NO_SHUTDOWN=1
+# Environment: PYTHON_BIN (default python); FINALIZE_* are described in scripts/queue_finalize.sh
 set -uo pipefail
 
 PYTHON_BIN="${PYTHON_BIN:-python}"
 OUTPUT_ROOT="${EXTQA_RUNS_ROOT:-/content/drive/MyDrive/CaoHoc2026/WORKSPACE/runs/btl_nlp}"
 STATUS_FILE=""
 LOG_DIR="/content/work/queue_logs"
+FINALIZE="${QUEUE_FINALIZE:-0}"
 ITEMS=()
 
 while [ "$#" -gt 0 ]; do
@@ -44,7 +51,9 @@ while [ "$#" -gt 0 ]; do
         --output-root) OUTPUT_ROOT="$2"; shift 2 ;;
         --status-file) STATUS_FILE="$2"; shift 2 ;;
         --log-dir) LOG_DIR="$2"; shift 2 ;;
-        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+        --finalize) FINALIZE=1; shift ;;
+        --no-shutdown) export FINALIZE_NO_SHUTDOWN=1; shift ;;
+        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
         *) ITEMS+=("$1"); shift ;;
     esac
 done
@@ -87,6 +96,21 @@ on_signal() {
     exit 143
 }
 trap on_signal TERM INT
+
+# Runs on every way out of the script (normal end, failed items, on_signal's exit 143, a set -u
+# abort). SIGKILL cannot be trapped; that is the only case it misses.
+finalize_queue() {
+    local rc=$?
+    trap - EXIT TERM INT
+    if [ "$FINALIZE" = "1" ]; then
+        echo "=== finalizing the queue (exit code $rc)"
+        FINALIZE_QUEUE_RC="$rc" FINALIZE_RUNS_ROOT="${FINALIZE_RUNS_ROOT:-$OUTPUT_ROOT}" \
+            bash "$REPO_ROOT/scripts/queue_finalize.sh" \
+            || echo "finalizer finished with a problem (rc=$?), see its status file"
+    fi
+    exit "$rc"
+}
+trap finalize_queue EXIT
 
 format_seconds() {
     printf '%02d:%02d:%02d' "$(($1 / 3600))" "$((($1 % 3600) / 60))" "$(($1 % 60))"
