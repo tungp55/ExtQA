@@ -221,6 +221,14 @@ class PhobertWindowEncoder(WindowEncoder):
     def pad_token_id(self) -> int:
         return int(self.tokenizer.pad_token_id)
 
+    def set_context_cache_size(self, size: int) -> None:
+        """Keep the segmentation of the last ``size`` documents (0 = segment every question again).
+
+        Speed benchmarks use 0 so that every question pays for the PyVi segmentation of its document.
+        """
+        self._cache_size = max(0, int(size))
+        self._context_cache.clear()
+
     # ----------------------------------------------------------------- tokenising
 
     def _word_to_ids(self, word: str) -> list[int]:

@@ -126,6 +126,8 @@ def test_every_shipped_eval_and_build_config_loads_and_samples_by_question():
 
     configs = Path(__file__).resolve().parents[1] / "configs"
     for path in sorted((configs / "eval").glob("*.yaml")):
+        if path.name.startswith("speed_"):
+            continue  # speed benchmark configs have their own schema (tests/test_speed_bench.py)
         config = load_config(path, EvalConfig)
         for source in config.data.test + config.data.dev:
             # first-N rows cover a few titles only (the source files are sorted by article)

@@ -1,0 +1,58 @@
+# Speed benchmark of every model of the project: the same questions, the same GPU, the same protocol.
+# One question at a time (interactive latency), end to end, after a warm-up, plus one batched throughput pass.
+# Run (the models are the export/ folders of the finished runs, copied under --models-root):
+#   python scripts/bench_inference.py --config configs/eval/speed_viquad_long.yaml --models-root /content/work/models \
+#       --set run.name=speed_viquad_long_l4
+# Precision: auto = bf16 on L4 (native bf16), fp16 on T4. A strategy that needs more positions than the model has
+# is reported as n/a, a cell that runs out of GPU memory as OOM.
+# This file is the same protocol as speed_all.yaml (same models and strategies) on the controlled-length ViQuAD-Long questions:
+# 25 whole questions x 12 variants (512 to 4096 tokens, gold paragraph at the start, middle or end) = 300 contexts.
+run:
+  name: speed_viquad_long
+  output_root: runs
+  seed: 42
+
+data:
+  test:
+    # The same 25 questions x 12 variants as configs/eval/latency.yaml. Build the file first: scripts/build_viquad_long.py --config configs/build_viquad_long.yaml
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long-25q, max_questions: 25, sample_seed: 42}
+
+precision: auto
+
+models:
+  # Short encoders fine-tuned on answerable ViQuAD (experiment B): 512-token windows, PhoBERT 256 (258 positions).
+  - {name: mBERT (B),         export: "*-b_viquad_mbert/export",     group: short, task: ViQuAD answerable}
+  - {name: XLM-R base (B),    export: "*-b_viquad_xlmr_base/export", group: short, task: ViQuAD answerable}
+  - {name: PhoBERT (B),       export: "*-b_viquad_phobert/export",   group: short, task: ViQuAD answerable}
+  - {name: mmBERT (B),        export: "*-b_viquad_mmbert/export",    group: short, task: ViQuAD answerable}
+  # Short encoders fine-tuned on VlogQA: a same-task baseline for the long encoders.
+  - {name: XLM-R base (VlogQA), export: "*-vlogqa_xlmr_base/export", group: short, task: VlogQA}
+  - {name: PhoBERT (VlogQA),    export: "*-vlogqa_phobert/export",   group: short, task: VlogQA}
+  # Long encoders fine-tuned on VlogQA (4096-token windows).
+  - {name: mmBERT-4096,       export: "*-vlogqa_mmbert_long4096/export",           group: long, task: VlogQA}
+  - {name: XLM-R Longformer,  export: "*-vlogqa_longformer4096/export",            group: long, task: VlogQA}
+  - {name: PhoBERT-Longformer, export: "*-vlogqa_phobert_longformer4096/export",   group: long, task: VlogQA}
+  - {name: BigBird,           export: "*-vlogqa_bigbird4096/export",               group: long, task: VlogQA}
+
+strategies:
+  # Short encoders read with the window they were trained with (512/128, PhoBERT 256/64).
+  - {name: truncation, kind: truncation,     groups: [short]}
+  - {name: sliding,    kind: sliding_window, groups: [short]}
+  - {name: bm25_top3,  kind: retrieve, retriever: bm25, top_k: 3, groups: [short]}
+  # Long encoders: 512-token windows like the short ones, or the whole document in 2048 / 4096 / 8192-token windows.
+  # Only mmBERT-4096 has 8192 positions; Longformer and BigBird (4096) report n/a.
+  - {name: windows_512_128, kind: sliding_window, max_length: 512,  stride: 128, groups: [long]}
+  - {name: full_2048,       kind: full,           max_length: 2048, stride: 256, groups: [long]}
+  - {name: full_4096,       kind: full,           max_length: 4096, stride: 256, groups: [long]}
+  - {name: full_8192,       kind: full,           max_length: 8192, stride: 256, groups: [long]}
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  warmup_examples: 5
+  forward_batch_tokens: 8192        # windows per forward pass = 8192 // window length (16 x 512, 2 x 4096, 1 x 8192)
+  clear_encoder_cache: true         # PhoBERT segments the document with PyVi for every question
+  batched_examples: 8
+  batched_forward_tokens: 32768
+  batched_datasets: [viquad-long-25q]
+  null_threshold: null

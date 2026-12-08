@@ -228,6 +228,69 @@ class EvalConfig:
 
 
 @dataclass
+class SpeedModelConfig:
+    """One exported model in the speed benchmark.
+
+    Attributes:
+        name: Label used in the tables (``mmBERT-4096``).
+        export: Folder of the bundle, relative to ``--models-root``; a ``*`` is expanded and the
+            last match (sorted by name, i.e. the newest run id) is used.
+        group: ``short`` (trained on 512 / 256-token windows) or ``long``: selects the strategies.
+        task: What the model was fine-tuned on (``ViQuAD B``, ``VlogQA``), for the tables.
+    """
+
+    name: str = ""
+    export: str = ""
+    group: str = "short"
+    task: str = ""
+
+
+@dataclass
+class SpeedStrategyConfig:
+    """One reading strategy of the speed benchmark.
+
+    ``max_length`` / ``stride`` left empty mean "the window the model was trained with" (512 / 128,
+    or 256 / 64 for PhoBERT): the same strategy name then gives every short encoder its own native
+    window. ``groups`` says which model groups run the strategy.
+    """
+
+    name: str = "sliding"
+    kind: str = "sliding_window"
+    groups: list[str] = field(default_factory=lambda: ["short", "long"])
+    max_length: int | None = None
+    stride: int | None = None
+    top_k: int = 3
+    retriever: str = "bm25"
+
+
+@dataclass
+class SpeedOptions:
+    """Measurement protocol of the speed benchmark (see ``scripts/bench_inference.py``)."""
+
+    warmup_examples: int = 5  # questions answered and discarded before every timed pass
+    forward_batch_tokens: int = 8192  # latency pass: windows per forward = this // max_length
+    clear_encoder_cache: bool = True  # PhoBERT: segment the document again for every question
+    batched_examples: int = 8  # throughput pass: questions processed together
+    batched_forward_tokens: int = 32768  # throughput pass: token budget of one forward
+    batched_datasets: list[str] = field(default_factory=list)  # labels; empty = no throughput pass
+    batched_strategies: list[str] = field(default_factory=list)  # names; empty = every strategy
+    null_threshold: float | None = None
+
+
+@dataclass
+class SpeedConfig:
+    """Configuration of ``scripts/bench_inference.py``."""
+
+    run: RunConfig = field(default_factory=RunConfig)
+    data: DataConfig = field(default_factory=DataConfig)
+    decoding: DecodingConfig = field(default_factory=DecodingConfig)
+    precision: str = "auto"  # auto (bf16 on native-bf16 GPUs such as L4, else fp16) | bf16 | fp16 | fp32
+    models: list[SpeedModelConfig] = field(default_factory=list)
+    strategies: list[SpeedStrategyConfig] = field(default_factory=list)
+    options: SpeedOptions = field(default_factory=SpeedOptions)
+
+
+@dataclass
 class LongBuildConfig:
     """Configuration of the ViQuAD-Long benchmark builder."""
 
