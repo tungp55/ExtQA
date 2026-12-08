@@ -439,7 +439,7 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 289 test, không cần mạng (cần gradio mới chạy test demo)
+pytest                      # 290 test, không cần mạng (cần gradio mới chạy test demo)
 pytest -m network           # thêm 16 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT, XLM-R Longformer, BigBird, PhoBERT Longformer) và model nhỏ từ Hub
 ```
 
