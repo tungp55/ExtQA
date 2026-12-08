@@ -156,6 +156,16 @@ Tốc độ đo trên L4 (bf16, 4096 token, batch hiệu dụng 16): XLM-R Longf
 BigBird 15.631 cửa sổ (tokenizer tiếng Anh cần nhiều cửa sổ hơn), 2,6 mẫu/s, 2 epoch khoảng 3,3 giờ; mmBERT-4096 tham chiếu 1,9 giờ.
 Mỗi mô hình cộng thêm khoảng 25 phút cho đánh giá dev, test, export và export check, rồi khoảng 40 phút cho hai lần `evaluate`.
 
+Kết quả đã đo (2026-12-08, L4, bf16, 2 epoch, seed 42, commit 02293d9; test = checkpoint `best` fp32 sau huấn luyện, CI 95% bootstrap):
+
+| Mô hình | Cửa sổ huấn luyện | Thời gian train | Dev F1 tốt nhất | vlogqa-test EM / F1 [CI] | viquad2-test EM / F1 |
+|---|---|---|---|---|---|
+| mmBERT-base 4096 (tham chiếu, `vlogqa_mmbert_long4096`) | 10.019 (627 bước/epoch) | 1,93 giờ (có checkpointing) | 73,99 | 53,77 / 75,96 [73,99; 77,88] | 46,10 / 71,52 |
+| XLM-R Longformer 4096 | 9.958 (623 bước/epoch) | 3,03 giờ | 68,01 (epoch 1: 64,12) | 46,99 / 67,96 [65,60; 70,25] | 35,77 / 59,65 |
+| BigBird (tiếng Anh) 4096 | 15.631 (977 bước/epoch) | 3,34 giờ | 27,67 (epoch 1: 21,86) | 12,90 / 27,12 [24,89; 29,30] | 4,71 / 19,62 |
+
+BigBird thấp vì từ vựng tiếng Anh (khoảng 15% `<unk>` trên VlogQA), không phải vì attention thưa: xem phần giới hạn ở mục 8.
+
 **Longformer tiếng Việt (tùy chọn, chưa chạy):** `configs/train/vlogqa_phobert_longformer4096.yaml` (`bluenguyen/longformer-phobert-base-4096`; cần `pyvi`,
 đã có trong `requirements.txt`). Đã đo 30 bước: 9.483 cửa sổ, 1.186 bước cho 2 epoch, 2,3 mẫu/s với gradient checkpointing (đỉnh VRAM 3,5 GB), nên
 khoảng 2,3 giờ cho 2 epoch; chưa thử tắt checkpointing cho mô hình này. Chạy bằng cùng hàng đợi như trên, thay `vlogqa_longformer4096` bằng
