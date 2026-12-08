@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Iterable, NamedTuple
 
 from extqa.config import DataSourceConfig
-from extqa.data.splits import split_by_group
+from extqa.data.splits import ALLOCATIONS, split_by_group, stratified_sample_units
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,11 @@ class QAExample:
     @property
     def answer_texts(self) -> list[str]:
         return [answer.text for answer in self.answers]
+
+    @property
+    def question_key(self) -> str:
+        """Id of the underlying question: ViQuAD-Long variants share their ``source_id``."""
+        return str(self.extra.get("source_id") or self.id)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -539,7 +544,8 @@ def load_examples(
 ) -> list[QAExample]:
     """Load one configured data source.
 
-    Applies, in order: offset check/repair, ``answerable_only`` and ``max_examples``.
+    Applies, in order: offset check/repair, ``answerable_only``, ``max_questions`` (stratified
+    by title, whole questions with all their variants) and ``max_examples`` (first N rows).
     """
     if source.dataset == "jsonl":
         if not source.path:
@@ -561,8 +567,30 @@ def load_examples(
 
     if source.answerable_only:
         examples = [example for example in examples if not example.is_impossible]
+    if source.max_questions is not None:
+        if source.sample_allocation not in ALLOCATIONS:
+            raise ValueError(f"sample_allocation must be one of {ALLOCATIONS}")
+        examples = stratified_sample_units(
+            examples,
+            source.max_questions,
+            seed=source.sample_seed,
+            stratum_key=lambda example: example.title or "<no title>",
+            unit_key=lambda example: example.question_key,
+            allocation=source.sample_allocation,
+        )
     if source.max_examples is not None:
+        titles_before = len({example.title for example in examples})
         examples = examples[: source.max_examples]
+        titles_after = len({example.title for example in examples})
+        if titles_after < min(titles_before, 5):
+            logger.warning(
+                "%s: max_examples keeps the first %d rows, only %d of %d titles remain "
+                "(use max_questions for a sample spread over titles)",
+                source.display_name,
+                source.max_examples,
+                titles_after,
+                titles_before,
+            )
 
     logger.info("Loaded %d examples from %s", len(examples), source.display_name)
     return examples

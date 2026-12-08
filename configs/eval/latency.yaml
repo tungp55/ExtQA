@@ -5,8 +5,9 @@ run:
   seed: 42
 
 data:
+  # 25 whole questions x 12 length/position variants = 300 contexts, drawn across titles (seeded).
   test:
-    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_examples: 300}
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_questions: 25, sample_seed: 42}
 
 strategies:
   - {name: truncation_512,  kind: truncation,      max_length: 512}
@@ -20,4 +21,5 @@ options:
   warmup_examples: 10
   forward_batch_size: 16
   bootstrap_samples: 200
+  bootstrap_by: title
   null_threshold: null

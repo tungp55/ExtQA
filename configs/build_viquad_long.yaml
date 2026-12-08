@@ -9,3 +9,6 @@ max_gold_tokens: 384                   # gold paragraph must leave room for dist
 seed: 42
 output_dir: viquad_long                # inside the data root
 max_questions: 600                     # 600 questions x 4 lengths x 3 positions = 7,200 contexts; raise for a bigger benchmark
+sample_allocation: proportional        # stratified by title (seeded): proportional | equal questions per title; NOT the first N rows
+min_titles: 10                         # stop if the benchmark covers fewer titles (title-level bootstrap needs many)
+fail_on_few_titles: true               # false = only warn

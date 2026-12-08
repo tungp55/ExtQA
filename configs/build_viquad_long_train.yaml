@@ -8,4 +8,7 @@ distractor_mode: random                # random | hard (BM25: similar topic, no 
 max_gold_tokens: 384                   # gold paragraph must leave room for distractors
 seed: 42
 output_dir: viquad_long                # inside the data root
-max_questions: 6000                    # enough for fine-tuning; keeps the file small
+max_questions: 6000                    # enough for fine-tuning; keeps the file small. Stratified by title (seeded), not the first rows
+sample_allocation: proportional
+min_titles: 10
+fail_on_few_titles: true

@@ -52,7 +52,13 @@ class DataSourceConfig:
             :func:`extqa.data.datasets.save_examples_jsonl` (e.g. ViQuAD-Long).
         split: ``train`` / ``dev`` / ``test`` (see each loader for the meaning).
         answerable_only: Drop impossible questions (experiment B uses this).
-        max_examples: Keep only the first N examples (debugging, smoke tests).
+        max_examples: Keep only the first N rows (debugging, smoke tests). Files are sorted by
+            article, so this covers very few titles: use ``max_questions`` for real subsets.
+        max_questions: Keep N whole questions (all their ViQuAD-Long variants together),
+            sampled across titles (stratified by title, see
+            :func:`extqa.data.splits.stratified_sample_units`), seeded, deterministic.
+        sample_seed: Seed of that sample.
+        sample_allocation: ``proportional`` (keep the title distribution) or ``equal`` titles.
         path: File path for ``dataset: jsonl``; relative paths are inside the data root.
         label: Name used in result tables. Defaults to ``<dataset>:<split>``.
         options: Extra keyword arguments for the loader (e.g. ``dev_fraction``).
@@ -62,6 +68,9 @@ class DataSourceConfig:
     split: str = "train"
     answerable_only: bool = False
     max_examples: int | None = None
+    max_questions: int | None = None
+    sample_seed: int = 42
+    sample_allocation: str = "proportional"
     path: str | None = None
     label: str | None = None
     options: dict = field(default_factory=dict)
@@ -230,7 +239,12 @@ class LongBuildConfig:
     positions: list[str] = field(default_factory=lambda: ["start", "middle", "end"])
     distractor_mode: str = "random"  # random | hard
     max_gold_tokens: int = 384  # skip examples whose gold paragraph is longer
+    # Questions kept (None = all eligible ones). Sampled across titles, stratified and seeded; never
+    # "the first N rows" (the source files are sorted by article).
     max_questions: int | None = None
+    sample_allocation: str = "proportional"  # proportional | equal questions per title
+    min_titles: int | None = 10  # the benchmark must cover at least this many titles
+    fail_on_few_titles: bool = True  # False: only log a warning
     seed: int = 42
     output_dir: str = "viquad_long"  # relative paths are created inside the data root
 

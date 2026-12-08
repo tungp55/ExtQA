@@ -8,8 +8,10 @@ run:
 
 data:
   # viquad_long must exist first: python scripts/build_viquad_long.py --config configs/build_viquad_long.yaml
+  # max_questions: 300 whole questions (x 12 length/position variants = 3,600 contexts), drawn across
+  # titles with a fixed seed. Never use max_examples here: it keeps the first rows = a few titles.
   test:
-    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long}
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_questions: 300, sample_seed: 42}
     - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
     - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
 

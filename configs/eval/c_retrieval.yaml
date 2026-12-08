@@ -6,8 +6,9 @@ run:
   seed: 42
 
 data:
+  # max_questions: 200 whole questions (x 12 variants = 2,400 contexts), drawn across titles (seeded).
   test:
-    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long}
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_questions: 200, sample_seed: 42}
     - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
 
 strategies:

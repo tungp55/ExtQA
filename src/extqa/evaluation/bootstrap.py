@@ -13,10 +13,16 @@ document, because those questions are not independent.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
+
+# Resampling fewer groups than this gives a CI that is too narrow or too jumpy to trust.
+MIN_RELIABLE_GROUPS = 10
 
 
 @dataclass
@@ -56,6 +62,13 @@ def _resampled_means(
         labels, inverse = np.unique(np.asarray(groups), return_inverse=True)
         sums = np.bincount(inverse, weights=values, minlength=len(labels))
         counts = np.bincount(inverse, minlength=len(labels)).astype(np.float64)
+        if len(labels) < MIN_RELIABLE_GROUPS:
+            logger.warning(
+                "Group bootstrap over only %d group(s) (< %d): the CI is not reliable. "
+                "Check that the evaluation set covers enough titles.",
+                len(labels),
+                MIN_RELIABLE_GROUPS,
+            )
 
     n_units = sums.shape[0]
     means = np.empty(n_resamples)

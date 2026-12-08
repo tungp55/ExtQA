@@ -5,8 +5,13 @@ Example
 -------
     python scripts/build_viquad_long.py --config configs/build_viquad_long.yaml
 
-Writes ``<output_dir>/viquad_long_<split>.jsonl`` and ``manifest.json`` (settings, counts,
-sha256, offset verification). Fully deterministic for a given seed.
+Writes ``<output_dir>/viquad_long_<split>.jsonl`` and ``manifest_<split>.json`` (settings, counts,
+sha256, offset verification, and ``diagnostics``: questions, titles and questions per title).
+Fully deterministic for a given seed.
+
+``max_questions`` draws a sample stratified by article title (seeded), not the first N rows: the
+source files are sorted by title, so the first rows cover only a few articles. The build stops
+(or warns, ``fail_on_few_titles: false``) when the result covers fewer than ``min_titles`` titles.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import sys
 from collections import Counter
 from pathlib import Path
@@ -27,9 +33,12 @@ from extqa.config import (
     resolve_data_root,
 )
 from extqa.data.datasets import check_answer_offsets, load_examples, save_examples_jsonl
-from extqa.data.long_context import ViQuADLongBuilder
+from extqa.data.long_context import ViQuADLongBuilder, title_diagnostics
 from extqa.data.window_encoder import build_window_encoder
 from extqa.utils.runtime import setup_console_logging
+
+
+logger = logging.getLogger("build_viquad_long")
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,13 +72,20 @@ def main() -> int:
     # Source questions are the answerable ones; distractors come from ALL paragraphs of the same
     # split, so no paragraph of another split (e.g. training articles) leaks into a test benchmark.
     pool_source = DataSourceConfig(
-        **{**config.source.__dict__, "answerable_only": False, "max_examples": None}
+        **{
+            **config.source.__dict__,
+            "answerable_only": False,
+            "max_examples": None,
+            "max_questions": None,
+        }
     )
     pool = load_examples(pool_source, data_root)
     questions = [e for e in load_examples(config.source, data_root) if not e.is_impossible]
-    if config.max_questions is not None:
-        questions = questions[: config.max_questions]
-    print(f"{len(questions)} source questions, {len(pool)} pool examples")
+    source_stats = title_diagnostics(questions)
+    print(
+        f"{len(questions)} answerable source questions in {source_stats['n_titles']} titles, "
+        f"{len(pool)} pool examples"
+    )
 
     encoder = build_window_encoder(TokenizerConfig(name=config.length_tokenizer))
     builder = ViQuADLongBuilder(
@@ -79,8 +95,34 @@ def main() -> int:
         distractor_mode=config.distractor_mode,
         max_gold_tokens=config.max_gold_tokens,
         seed=config.seed,
+        max_questions=config.max_questions,
+        sample_allocation=config.sample_allocation,
     )
     built = builder.build(questions, pool=pool)
+
+    # Coverage of what was actually built (counted from the output, not from the plan).
+    diagnostics = title_diagnostics(built)
+    diagnostics["titles_in_source"] = source_stats["n_titles"]
+    diagnostics["min_titles"] = config.min_titles
+    diagnostics["min_titles_ok"] = config.min_titles is None or (
+        diagnostics["n_titles"] >= config.min_titles
+    )
+    diagnostics["sampling"] = {
+        "method": "stratified_by_title" if config.max_questions is not None else "all_eligible",
+        "max_questions": config.max_questions,
+        "allocation": config.sample_allocation,
+        "seed": config.seed,
+    }
+    print_diagnostics(diagnostics)
+    if not diagnostics["min_titles_ok"]:
+        message = (
+            f"ViQuAD-Long covers only {diagnostics['n_titles']} titles "
+            f"(min_titles={config.min_titles}, {source_stats['n_titles']} in the source): "
+            "title-level bootstrap CIs would be degenerate"
+        )
+        if config.fail_on_few_titles:
+            raise SystemExit(f"ERROR: {message}. Nothing was written.")
+        logger.warning("%s", message)
 
     # Independent verification of every offset (the builder also asserts while assembling).
     bad = sum(
@@ -102,6 +144,7 @@ def main() -> int:
         "sha256": sha256_of(data_file),
         "examples": count,
         "source_questions_used": builder.report.used_examples,
+        "diagnostics": diagnostics,
         "settings": config_to_dict(config),
         "report": builder.report.__dict__,
         "per_setting": {
@@ -115,6 +158,17 @@ def main() -> int:
     print(f"Wrote {count} examples to {data_file}")
     print(json.dumps(manifest["report"], indent=2))
     return 0
+
+
+def print_diagnostics(diagnostics: dict) -> None:
+    stats = diagnostics["questions_per_title"]
+    print(
+        f"ViQuAD-Long: {diagnostics['n_questions']} questions, {diagnostics['n_titles']} titles "
+        f"(of {diagnostics['titles_in_source']} in the source), {diagnostics['n_contexts']} contexts; "
+        f"questions per title min {stats['min']} / median {stats['median']} / "
+        f"mean {stats['mean']} / max {stats['max']}; "
+        f"largest title = {100 * diagnostics['largest_title_share']:.1f}% of the questions"
+    )
 
 
 if __name__ == "__main__":

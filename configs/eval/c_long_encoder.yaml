@@ -6,8 +6,10 @@ run:
   seed: 42
 
 data:
+  # max_questions: 100 whole questions (x 12 variants = 1,200 contexts), drawn across titles (seeded).
+  # The same seed gives the same questions for every checkpoint, so models are compared on equal data.
   test:
-    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long}
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_questions: 100, sample_seed: 42}
     - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
 
 strategies:

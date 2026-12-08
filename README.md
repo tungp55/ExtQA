@@ -15,7 +15,7 @@ src/extqa/
   config.py         đọc YAML thành dataclass, kiểm tra khóa sai, override --set a.b=c
   data/
     datasets.py       QAExample + loader ViQuAD2 (parquet), VlogQA/XQuAD/MLQA (SQuAD json), jsonl
-    splits.py         chia dev theo nhóm (title), tái lập theo seed
+    splits.py         chia dev theo nhóm (title), lấy mẫu phân tầng theo title (max_questions), tái lập theo seed
     window_encoder.py WindowEncoder: question+context -> các cửa sổ, kèm offset ký tự (tokenizer fast)
     phobert_adapter.py  PhoBERT: tách từ (pyvi) + tự tính offset (tokenizer chậm không có offset_mapping)
     features.py       QAFeatureBuilder (nhãn start/end, stride), QACollator, công thức số cửa sổ
@@ -124,7 +124,11 @@ Ghi chú:
 
 * **Cùng một checkpoint** cho mọi chiến lược ở Lab 4-5, nên chênh lệch chỉ đến từ cách xử lý văn bản dài.
 * Lab 4 dùng bootstrap theo bài (`bootstrap_by: title`) vì nhiều câu hỏi chung một tài liệu; log in
-  `F1(A) - F1(B) = +x [CI 95%]` so với `baseline`.
+  `F1(A) - F1(B) = +x [CI 95%]` so với `baseline`. Bootstrap theo nhóm cảnh báo khi có ít hơn 10 nhóm.
+* Lấy tập con khi đánh giá: dùng `max_questions` (cả câu hỏi cùng 12 biến thể, phân tầng theo title, `sample_seed`), ví dụ
+  `--set data.test.0.max_questions=100`. **Không** dùng `max_examples` cho tập ViQuAD-Long: nó lấy N dòng đầu, mà file sắp theo bài
+  nên chỉ phủ vài title (loader cảnh báo khi xảy ra). Nhóm C đã đặt sẵn: window ablation 300 câu (3.600 context), retrieval
+  200 câu (2.400), long encoder 100 câu (1.200), latency 25 câu (300).
 * GPU T4 hết VRAM: `--set training.batch_size=8 --set training.grad_accum_steps=2` (giữ batch hiệu dụng 16).
 * `precision: auto` chỉ chọn **bf16 khi GPU có bf16 gốc (compute capability >= 8: L4, A100, RTX 40xx)**, ngược lại fp16 + GradScaler.
   PyTorch báo `is_bf16_supported()` là True cả trên T4 (cc 7.5) nhưng ở đó bf16 chỉ là giả lập: đo thực tế chậm hơn khoảng 4 lần
@@ -342,6 +346,11 @@ không (**coverage**), thứ hạng của cửa sổ chứa đáp án (**Recall@
 (`random` hoặc `hard` = BM25 gần chủ đề), loại mọi đoạn chứa chuỗi đáp án, đến 512/1k/2k/4k token; đoạn vàng ở đầu/giữa/cuối.
 Cùng bộ câu hỏi ở mọi mức; với mỗi câu hỏi và mỗi độ dài, 3 vị trí dùng **cùng** dãy distractor (chỉ vị trí đoạn vàng đổi);
 seed cố định; `answer_start` được dịch và kiểm tra từng ví dụ. Distractor chỉ lấy từ cùng split.
+`max_questions` **không** lấy N dòng đầu (file nguồn sắp theo bài, 600 dòng đầu của ViQuAD2 test chỉ có 3 title): nó lấy mẫu
+**phân tầng theo title**, có seed, tất định (`sample_allocation: proportional | equal`), tính sau khi đã loại câu không trả lời
+được và đoạn vàng quá dài. `manifest_<split>.json` có khối `diagnostics`: số câu hỏi, số title, số context, số câu hỏi trên mỗi
+title (min/median/mean/max, từng title); build dừng với lỗi nếu số title < `min_titles` (mặc định 10; `fail_on_few_titles: false`
+thì chỉ cảnh báo), vì bootstrap theo title cần nhiều bài.
 
 **Metric** (`evaluation/metrics.py`). Chuẩn hóa: NFC, chữ thường, bỏ dấu câu và ký hiệu, dấu gạch ngang thành khoảng trắng,
 **giữ dấu thanh**; F1 theo âm tiết với giao đa tập; lấy điểm cao nhất trên các đáp án vàng; câu không trả lời đúng khi dự đoán
@@ -372,7 +381,7 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 246 test, không cần mạng (cần gradio mới chạy test demo)
+pytest                      # 266 test, không cần mạng (cần gradio mới chạy test demo)
 pytest -m network           # thêm 9 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT) và model nhỏ từ Hub
 ```
 

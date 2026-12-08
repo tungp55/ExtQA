@@ -19,6 +19,10 @@ Controls
 * ``random`` mode samples distractors uniformly; ``hard`` mode ranks the pool with BM25 against
   the question, so distractors are topically similar but answer-free.
 * Fully deterministic: every random choice is seeded from ``(seed, question id)``.
+* ``max_questions`` keeps a **stratified sample across titles** (seeded), never the first N rows:
+  the source files are sorted by article, so the first rows cover only a handful of titles and
+  a title-level bootstrap would be meaningless. :func:`title_diagnostics` reports how many
+  titles and questions per title the finished benchmark really has.
 * Distractors can only come from the ``pool`` you pass in. Use the pool of the **same split** as
   the questions, so test distractors never come from training articles.
 * ``answer_start`` is shifted accordingly and verified: ``context[start:start+len(text)] == text``.
@@ -28,11 +32,14 @@ from __future__ import annotations
 
 import logging
 import random
+import statistics
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
 from extqa.data.datasets import Answer, QAExample
+from extqa.data.splits import ALLOCATIONS, stratified_sample_units
 from extqa.inference.retriever import BM25Index, tokenize_for_retrieval
 
 logger = logging.getLogger(__name__)
@@ -65,6 +72,8 @@ class BuildReport:
     used_examples: int = 0
     skipped_not_answerable: int = 0
     skipped_gold_too_long: int = 0
+    eligible_questions: int = 0  # answerable and gold paragraph short enough
+    dropped_by_sampling: int = 0  # eligible but not drawn (max_questions)
     built_examples: int = 0
     short_contexts: int = 0  # distractor pool ran out before reaching the target
     pool_paragraphs: int = 0
@@ -73,6 +82,33 @@ class BuildReport:
 
 def _fold(text: str) -> str:
     return unicodedata.normalize("NFC", text).lower()
+
+
+def title_diagnostics(examples: Sequence[QAExample]) -> dict:
+    """Coverage statistics of a question set or of a built benchmark.
+
+    Questions are counted once however many variants (length x position) they have, using
+    ``extra["source_id"]``. ``questions_per_title`` shows whether the titles are balanced.
+    """
+    questions: dict[str, str] = {}  # question id -> title
+    for example in examples:
+        questions.setdefault(example.question_key, example.title)
+    per_title = Counter(questions.values())
+    counts = sorted(per_title.values())
+    stats = {
+        "min": counts[0] if counts else 0,
+        "max": counts[-1] if counts else 0,
+        "mean": round(statistics.fmean(counts), 2) if counts else 0.0,
+        "median": statistics.median(counts) if counts else 0,
+    }
+    return {
+        "n_contexts": len(examples),
+        "n_questions": len(questions),
+        "n_titles": len(per_title),
+        "questions_per_title": stats,
+        "largest_title_share": round(counts[-1] / len(questions), 4) if counts else 0.0,
+        "per_title": dict(sorted(per_title.items(), key=lambda kv: (-kv[1], str(kv[0])))),
+    }
 
 
 class ViQuADLongBuilder:
@@ -87,6 +123,8 @@ class ViQuADLongBuilder:
         max_gold_tokens: int = 384,
         seed: int = 42,
         separator: str = "\n\n",
+        max_questions: int | None = None,
+        sample_allocation: str = "proportional",
     ) -> None:
         """
         Args:
@@ -98,6 +136,11 @@ class ViQuADLongBuilder:
             max_gold_tokens: Source examples whose gold paragraph is longer are skipped.
             seed: Seed for all random choices.
             separator: String placed between paragraphs.
+            max_questions: Keep only this many questions (``None`` = all eligible ones), drawn
+                stratified by title with ``seed``; counted after the answerable / gold-length
+                filters, so you get exactly this many when enough are eligible.
+            sample_allocation: ``proportional`` (title distribution of the source) or ``equal``
+                (the same number of questions per title where possible).
         """
         unknown = [p for p in positions if p not in POSITION_FRACTION]
         if unknown:
@@ -106,6 +149,10 @@ class ViQuADLongBuilder:
             raise ValueError("distractor_mode must be 'random' or 'hard'")
         if max_gold_tokens >= min(target_tokens):
             raise ValueError("max_gold_tokens must be smaller than the smallest target length")
+        if sample_allocation not in ALLOCATIONS:
+            raise ValueError(f"sample_allocation must be one of {ALLOCATIONS}")
+        if max_questions is not None and max_questions < 1:
+            raise ValueError("max_questions must be >= 1 (or None for all questions)")
 
         self.count_tokens = count_tokens
         self.target_tokens = sorted(target_tokens)
@@ -114,6 +161,8 @@ class ViQuADLongBuilder:
         self.max_gold_tokens = max_gold_tokens
         self.seed = seed
         self.separator = separator
+        self.max_questions = max_questions
+        self.sample_allocation = sample_allocation
         self.report = BuildReport()
 
     # ------------------------------------------------------------------ public
@@ -132,17 +181,10 @@ class ViQuADLongBuilder:
         report.pool_paragraphs = len(paragraphs)
         index = self._build_bm25(paragraphs) if self.distractor_mode == "hard" else None
 
+        eligible = self._select_questions(examples)
+
         built: list[QAExample] = []
-        for example in examples:
-            if example.is_impossible or not example.answers:
-                report.skipped_not_answerable += 1
-                continue
-
-            gold_tokens = self.count_tokens(example.context)
-            if gold_tokens > self.max_gold_tokens:
-                report.skipped_gold_too_long += 1
-                continue
-
+        for example, gold_tokens in eligible:
             report.used_examples += 1
             candidates = self._candidate_order(example, paragraphs, index)
             for target in self.target_tokens:
@@ -153,6 +195,45 @@ class ViQuADLongBuilder:
         report.built_examples = len(built)
         logger.info("ViQuAD-Long built: %s", report)
         return built
+
+    # ------------------------------------------------------------------ questions
+
+    def _select_questions(self, examples: Sequence[QAExample]) -> list[tuple[QAExample, int]]:
+        """Answerable questions whose gold paragraph fits, then the stratified sample of them.
+
+        Returns ``(example, gold_tokens)``. When a sample is drawn the order is a seeded shuffle,
+        so even a prefix of the output file is spread over titles.
+        """
+        report = self.report
+        eligible: list[tuple[QAExample, int]] = []
+        token_cache: dict[str, int] = {}
+        for example in examples:
+            if example.is_impossible or not example.answers:
+                report.skipped_not_answerable += 1
+                continue
+            if example.context not in token_cache:
+                token_cache[example.context] = self.count_tokens(example.context)
+            gold_tokens = token_cache[example.context]
+            if gold_tokens > self.max_gold_tokens:
+                report.skipped_gold_too_long += 1
+                continue
+            eligible.append((example, gold_tokens))
+
+        report.eligible_questions = len(eligible)
+        if self.max_questions is None or len(eligible) <= self.max_questions:
+            return eligible
+
+        tokens_by_id = {example.id: tokens for example, tokens in eligible}
+        sample = stratified_sample_units(
+            [example for example, _ in eligible],
+            self.max_questions,
+            seed=self.seed,
+            stratum_key=lambda example: example.title or "<no title>",
+            unit_key=lambda example: example.id,
+            allocation=self.sample_allocation,
+        )
+        report.dropped_by_sampling = len(eligible) - len(sample)
+        return [(example, tokens_by_id[example.id]) for example in sample]
 
     # ------------------------------------------------------------------ pool
 

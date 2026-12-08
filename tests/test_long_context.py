@@ -5,7 +5,7 @@ import re
 import pytest
 
 from extqa.data.datasets import Answer, QAExample
-from extqa.data.long_context import ViQuADLongBuilder
+from extqa.data.long_context import ViQuADLongBuilder, title_diagnostics
 
 
 def word_counter(text: str) -> int:
@@ -218,3 +218,86 @@ def test_works_with_a_real_tokenizer_counter(pool, bert_encoder):
         )
         target = example.extra["target_tokens"]
         assert 0.85 * target <= bert_encoder.count_tokens(example.context) <= 1.05 * target
+
+
+# ---------------------------------------------------------------------- sampling across titles
+
+
+def test_max_questions_is_stratified_by_title_not_the_first_rows():
+    pool = make_pool(n_articles=12, paragraphs_per_article=3)  # sorted by title, like the real file
+    first_rows = pool[:12]
+    assert len({e.title for e in first_rows}) == 4  # what "the first 12 questions" would give
+
+    builder, built = build(pool, max_questions=12)
+    diagnostics = title_diagnostics(built)
+    assert diagnostics["n_questions"] == 12
+    assert diagnostics["n_titles"] == 12  # one question from every article
+    assert diagnostics["n_contexts"] == len(built) == 12 * 3 * 3
+    assert builder.report.eligible_questions == 36
+    assert builder.report.used_examples == 12 and builder.report.dropped_by_sampling == 24
+
+    # still a complete grid: every sampled question has all 3 lengths x 3 positions
+    variants = {}
+    for example in built:
+        variants.setdefault(example.extra["source_id"], set()).add(
+            (example.extra["target_tokens"], example.extra["answer_position"])
+        )
+    assert len(variants) == 12 and all(len(v) == 9 for v in variants.values())
+
+
+def test_max_questions_counts_questions_that_pass_the_filters():
+    pool = make_pool(n_articles=6, paragraphs_per_article=3)
+    for example in pool[:6]:  # the first two articles get a gold paragraph that is too long
+        example.context = "từ " * 300 + example.context
+        example.answers = [Answer(example.answers[0].text, example.context.index("đáp án"))]
+    builder, built = build(pool, max_questions=8)
+    assert builder.report.skipped_gold_too_long == 6
+    assert title_diagnostics(built)["n_questions"] == 8  # not 8 minus the skipped ones
+    assert {e.title for e in built}.isdisjoint({"bài 0", "bài 1"})
+
+
+def test_max_questions_is_deterministic_and_seed_sensitive():
+    pool = make_pool(n_articles=12)
+    _, first = build(pool, max_questions=10)
+    _, second = build(pool, max_questions=10)
+    _, other_seed = build(pool, max_questions=10, seed=99)
+    assert [e.id for e in first] == [e.id for e in second]
+    assert {e.extra["source_id"] for e in first} != {e.extra["source_id"] for e in other_seed}
+
+
+def test_equal_allocation_option():
+    pool = make_pool(n_articles=4, paragraphs_per_article=3)
+    pool += make_pool(n_articles=1, paragraphs_per_article=3, words=70)[:1]  # extra for article 0
+    pool[-1].id, pool[-1].title = "extra", "bài 0"
+    _, built = build(pool, max_questions=8, sample_allocation="equal")
+    per_title = title_diagnostics(built)["per_title"]
+    assert len(per_title) == 4 and set(per_title.values()) == {2}
+
+
+def test_no_max_questions_keeps_everything_in_file_order(pool):
+    builder, built = build(pool)
+    assert builder.report.dropped_by_sampling == 0
+    assert [e.extra["source_id"] for e in built[::9]] == [e.id for e in pool]
+
+
+def test_title_diagnostics_counts_questions_once():
+    pool = make_pool(n_articles=5, paragraphs_per_article=2)
+    _, built = build(pool)
+    diagnostics = title_diagnostics(built)
+    assert diagnostics["n_questions"] == 10 and diagnostics["n_titles"] == 5
+    assert diagnostics["n_contexts"] == 10 * 9
+    assert diagnostics["questions_per_title"] == {"min": 2, "max": 2, "mean": 2.0, "median": 2}
+    assert diagnostics["largest_title_share"] == pytest.approx(0.2)
+    assert sum(diagnostics["per_title"].values()) == 10
+
+    # a source question set (no variants) works too
+    assert title_diagnostics(pool)["n_questions"] == len(pool)
+    empty = title_diagnostics([])
+    assert empty["n_titles"] == 0 and empty["questions_per_title"]["max"] == 0
+
+
+def test_invalid_sampling_settings():
+    with pytest.raises(ValueError):
+        ViQuADLongBuilder(word_counter, max_questions=0)
+    with pytest.raises(ValueError):
+        ViQuADLongBuilder(word_counter, sample_allocation="random")

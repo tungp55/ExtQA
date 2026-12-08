@@ -7,4 +7,7 @@ distractor_mode: hard
 max_gold_tokens: 384
 seed: 42
 output_dir: viquad_long_hard
-max_questions: 600
+max_questions: 600                     # stratified by title (seeded), not the first 600 rows
+sample_allocation: proportional
+min_titles: 10
+fail_on_few_titles: true

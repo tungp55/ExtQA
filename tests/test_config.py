@@ -117,3 +117,33 @@ def test_every_shipped_training_config_loads():
     for path in paths:
         config = load_config(path, ExperimentConfig)
         assert config.run.name == path.stem, path.name  # the run name matches the file name
+
+
+def test_every_shipped_eval_and_build_config_loads_and_samples_by_question():
+    from pathlib import Path
+
+    from extqa.config import EvalConfig, LongBuildConfig
+
+    configs = Path(__file__).resolve().parents[1] / "configs"
+    for path in sorted((configs / "eval").glob("*.yaml")):
+        config = load_config(path, EvalConfig)
+        for source in config.data.test + config.data.dev:
+            # first-N rows cover a few titles only (the source files are sorted by article)
+            assert source.max_examples is None, f"{path.name}: use max_questions, not max_examples"
+
+    # Group C reads the ViQuAD-Long test set with a seeded sample of whole questions and
+    # resamples whole articles for the confidence intervals.
+    for name in ("c_window_ablation", "c_retrieval", "c_long_encoder", "latency"):
+        config = load_config(configs / "eval" / f"{name}.yaml", EvalConfig)
+        long_source = next(s for s in config.data.test if s.dataset == "jsonl")
+        assert long_source.max_questions and long_source.sample_seed == 42, name
+        assert config.options.bootstrap_by == "title", name
+
+    paths = sorted(configs.glob("build_viquad_long*.yaml"))
+    assert len(paths) == 4
+    for path in paths:
+        build = load_config(path, LongBuildConfig)
+        assert build.min_titles and build.fail_on_few_titles, path.name
+        assert build.sample_allocation in ("proportional", "equal")
+    test_build = load_config(configs / "build_viquad_long.yaml", LongBuildConfig)
+    assert test_build.max_questions == 600 and test_build.source.split == "test"

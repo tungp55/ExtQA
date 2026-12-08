@@ -71,6 +71,47 @@ def workspace(tmp_path_factory, bert_tokenizer):
     return {"root": root, "data": data_root, "model": model_dir, "runs": root / "runs"}
 
 
+def build_long(workspace, output_dir, **settings):
+    config = write_yaml(
+        workspace["root"] / f"{output_dir}.yaml",
+        {
+            "source": {"dataset": "viquad2-v1", "split": "test"},
+            "length_tokenizer": str(workspace["model"]),
+            "target_tokens": [128, 192],
+            "max_gold_tokens": 60,
+            "output_dir": output_dir,
+            "seed": 3,
+            **settings,
+        },
+    )
+    command = [
+        sys.executable,
+        str(REPO / "scripts" / "build_viquad_long.py"),
+        "--config",
+        str(config),
+        "--data-root",
+        str(workspace["data"]),
+    ]
+    return subprocess.run(command, capture_output=True, text=True, timeout=600, cwd=REPO)
+
+
+def test_build_stops_when_the_set_covers_too_few_titles(workspace):
+    stopped = build_long(workspace, "long_too_few", max_questions=4, min_titles=10)
+    assert stopped.returncode != 0
+    assert "only 3 titles" in (stopped.stderr + stopped.stdout)
+    assert not (workspace["data"] / "long_too_few").exists()  # nothing was written
+
+    warned = build_long(
+        workspace, "long_warn", max_questions=4, min_titles=10, fail_on_few_titles=False
+    )
+    assert warned.returncode == 0, warned.stderr[-2000:]
+    manifest = json.loads((workspace["data"] / "long_warn" / "manifest_test.json").read_text())
+    assert manifest["diagnostics"]["min_titles_ok"] is False
+    assert manifest["diagnostics"]["n_questions"] == 4
+    assert manifest["diagnostics"]["n_titles"] == 3  # 4 questions still touch all 3 titles
+    assert manifest["diagnostics"]["sampling"]["method"] == "stratified_by_title"
+
+
 def test_whole_pipeline(workspace):
     data, model, runs = workspace["data"], workspace["model"], workspace["runs"]
     common = ["--output-root", str(runs), "--data-root", str(data)]
@@ -109,6 +150,7 @@ def test_whole_pipeline(workspace):
             "max_gold_tokens": 60,
             "output_dir": "viquad_long",
             "seed": 3,
+            "min_titles": 3,  # the tiny test split has exactly 3 titles
         },
     )
     run_script("build_viquad_long.py", "--config", build_config, "--data-root", str(data))
@@ -118,6 +160,12 @@ def test_whole_pipeline(workspace):
         manifest["offsets_verified"]
         and manifest["examples"] == long_file.read_text().count("\n") > 0
     )
+    diagnostics = manifest["diagnostics"]
+    assert diagnostics["n_titles"] == 3 and diagnostics["min_titles_ok"] is True
+    assert diagnostics["n_contexts"] == manifest["examples"]
+    assert diagnostics["n_questions"] * 2 * 3 == manifest["examples"]  # 2 lengths x 3 positions
+    assert set(diagnostics["questions_per_title"]) == {"min", "max", "mean", "median"}
+    assert sum(diagnostics["per_title"].values()) == diagnostics["n_questions"]
 
     # ---- train (2 tiny epochs) ------------------------------------------------
     train_config = write_yaml(
