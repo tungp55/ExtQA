@@ -628,3 +628,109 @@ def cells_table_markdown(cells: Sequence[dict[str, Any]], dataset: str) -> str:
             )
         )
     return header + "\n".join(rows) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Several GPUs side by side
+# --------------------------------------------------------------------------- #
+
+
+def load_cells(run_dir: Path) -> list[dict[str, Any]]:
+    """Cells of a finished (or running) benchmark run folder, read from ``cells/*.json``."""
+    import json
+
+    cells = []
+    for path in sorted((Path(run_dir) / "cells").glob("*.json")):
+        try:
+            cells.append(json.loads(path.read_text(encoding="utf-8")))
+        except json.JSONDecodeError:
+            continue
+    return cells
+
+
+def _cell_index(cells: Sequence[dict[str, Any]]) -> dict[tuple[str, str, str], dict[str, Any]]:
+    return {(c["model"], c["dataset"], c["strategy"]): c for c in cells}
+
+
+def _short(cell: dict[str, Any] | None, field: str) -> str:
+    """P50 / P95 / q/s / VRAM text of one cell, or the status when it did not produce numbers."""
+    if cell is None:
+        return "-"
+    if cell["status"] != STATUS_OK:
+        return {"oom": "OOM", "unsupported": "n/a", "error": "ERROR"}.get(cell["status"], cell["status"])
+    values = {
+        "p50": cell["e2e_ms"]["p50"],
+        "p95": cell["e2e_ms"]["p95"],
+        "qps": cell["q_per_s_bs1"],
+        "vram": cell.get("vram_peak_allocated_gb"),
+        "f1": cell["quality"]["f1"],
+    }
+    if field == "bqps":
+        return _batched_label(cell.get("batched"))
+    return _fmt(values[field], 2 if field == "vram" else 1)
+
+
+def compare_table_markdown(
+    cells_by_label: dict[str, Sequence[dict[str, Any]]], dataset: str
+) -> str:
+    """Model x strategy rows with the same measurements for every label (a GPU name) side by side."""
+    labels = list(cells_by_label)
+    indexes = {label: _cell_index(cells) for label, cells in cells_by_label.items()}
+    keys: list[tuple[str, str]] = []
+    for label in labels:
+        for cell in cells_by_label[label]:
+            key = (cell["model"], cell["strategy"])
+            if cell["dataset"] == dataset and key not in keys:
+                keys.append(key)
+
+    head = ["Model", "Strategy", "Window", "Chunks", "Tokens/q"]
+    for label in labels:
+        head += [f"{label} F1", f"{label} P50 ms", f"{label} P95 ms", f"{label} q/s", f"{label} q/s batched", f"{label} VRAM GB"]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for model, strategy in keys:
+        reference = next(
+            (indexes[label][(model, dataset, strategy)] for label in labels if (model, dataset, strategy) in indexes[label]),
+            None,
+        )
+        ok = next(
+            (
+                indexes[label][(model, dataset, strategy)]
+                for label in labels
+                if indexes[label].get((model, dataset, strategy), {}).get("status") == STATUS_OK
+            ),
+            None,
+        )
+        window = f"{reference['max_length']}/{reference['stride']}" if reference and reference.get("max_length") else "-"
+        chunks = f"{_fmt(ok['chunks_read'])}/{_fmt(ok['chunks_total'])}" if ok else "-"
+        tokens = _fmt(ok["tokens_real"], 0) if ok else "-"
+        row = [model, strategy, window, chunks, tokens]
+        for label in labels:
+            cell = indexes[label].get((model, dataset, strategy))
+            row += [_short(cell, f) for f in ("f1", "p50", "p95", "qps", "bqps", "vram")]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def pyvi_table_markdown(cells_by_label: dict[str, Sequence[dict[str, Any]]], dataset: str) -> str:
+    """Time PhoBERT-based models spend in the PyVi segmenter, per strategy and GPU, next to the end-to-end latency."""
+    lines = [
+        "| Model | Strategy | " + " | ".join(f"{label} PyVi mean ms | {label} PyVi share of mean e2e" for label in cells_by_label) + " |",
+        "|---|---|" + "---|---|" * len(cells_by_label),
+    ]
+    seen: list[tuple[str, str]] = []
+    for cells in cells_by_label.values():
+        for cell in cells:
+            key = (cell["model"], cell["strategy"])
+            if cell["dataset"] == dataset and cell.get("status") == STATUS_OK and "pyvi_ms" in cell and key not in seen:
+                seen.append(key)
+    for model, strategy in seen:
+        row = [model, strategy]
+        for cells in cells_by_label.values():
+            cell = _cell_index(cells).get((model, dataset, strategy))
+            if cell and cell.get("status") == STATUS_OK and "pyvi_ms" in cell:
+                share = 100.0 * cell["pyvi_ms"]["mean"] / max(cell["e2e_ms"]["mean"], 1e-9)
+                row += [_fmt(cell["pyvi_ms"]["mean"]), f"{share:.0f}%"]
+            else:
+                row += ["-", "-"]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"

@@ -439,3 +439,55 @@ def test_only_models_and_report_only(bench_world):
         ]
     )
     assert (run_dir / "results.md").exists()
+
+
+# --------------------------------------------------------------------------- #
+# Side-by-side report
+# --------------------------------------------------------------------------- #
+
+
+def fake_cell(model, dataset, strategy, p50, status="ok", pyvi=None, f1=50.0):
+    if status != "ok":
+        return {"model": model, "dataset": dataset, "strategy": strategy, "status": status, "max_length": 512, "stride": 128}
+    cell = {
+        "model": model, "dataset": dataset, "strategy": strategy, "status": "ok", "max_length": 512, "stride": 128,
+        "e2e_ms": {"mean": p50 * 1.1, "p50": p50, "p95": p50 * 2}, "forward_ms": {"mean": p50 / 2},
+        "q_per_s_bs1": 1000 / p50, "vram_peak_allocated_gb": 1.234, "chunks_read": 3.0, "chunks_total": 9.0,
+        "tokens_real": 1500.0, "quality": {"f1": f1, "em": 40.0}, "batched": {"q_per_s": 2000 / p50},
+    }
+    if pyvi is not None:
+        cell["pyvi_ms"] = {"mean": pyvi}
+    return cell
+
+
+def test_compare_table_puts_gpus_side_by_side_and_marks_missing_cells():
+    from extqa.evaluation.speed_bench import compare_table_markdown, pyvi_table_markdown
+
+    l4 = [fake_cell("A", "d", "sliding", 20.0), fake_cell("P", "d", "sliding", 100.0, pyvi=40.0), fake_cell("A", "d", "full_8192", 0, status="unsupported")]
+    t4 = [fake_cell("A", "d", "sliding", 60.0), fake_cell("P", "d", "sliding", 160.0, pyvi=44.0), fake_cell("A", "d", "full_8192", 0, status="oom")]
+    table = compare_table_markdown({"L4": l4, "T4": t4}, "d")
+    rows = {line.split("|")[1].strip() + "/" + line.split("|")[2].strip(): line for line in table.splitlines()[2:]}
+    assert "L4 P50 ms" in table and "T4 q/s batched" in table
+    assert "| 20.0 | 40.0 | 50.0 |" in rows["A/sliding"] and "| 60.0 | 120.0 | 16.7 |" in rows["A/sliding"]
+    assert "n/a" in rows["A/full_8192"] and "OOM" in rows["A/full_8192"]
+    assert "3.0/9.0" in rows["A/sliding"] and "1500" in rows["A/sliding"]
+
+    pyvi = pyvi_table_markdown({"L4": l4, "T4": t4}, "d")
+    assert "| P | sliding | 40.0 | 36% | 44.0 | 25% |" in pyvi  # 40 / 110 and 44 / 176
+    assert "| A |" not in pyvi  # only models that segment with PyVi
+
+
+def test_summarize_script_merges_runs_of_one_label(tmp_path):
+    script = importlib.util.spec_from_file_location("summarize_speed", REPO / "scripts" / "summarize_speed.py")
+    module = importlib.util.module_from_spec(script)
+    script.loader.exec_module(module)
+
+    for name, dataset in (("run1", "d1"), ("run2", "d2")):
+        folder = tmp_path / name / "cells"
+        folder.mkdir(parents=True)
+        (folder / "x.json").write_text(json.dumps(fake_cell("A", dataset, "sliding", 30.0)), encoding="utf-8")
+        (tmp_path / name / "results.json").write_text(json.dumps({"hardware": {"gpu": "NVIDIA L4", "precision": "bf16"}, "cells": []}), encoding="utf-8")
+    out = tmp_path / "report.md"
+    assert module.main(["--run", f"L4={tmp_path / 'run1'}", "--run", f"L4={tmp_path / 'run2'}", "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "## d1" in text and "## d2" in text and "NVIDIA L4 | bf16" in text

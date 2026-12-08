@@ -121,6 +121,7 @@ Mỗi lệnh tạo một thư mục `runs/YYYYMMDD-HHMMSS-<tên>/` mới (mục 
 | **Lab 6 / E19-E22** Longformer 512...4096 trên ViQuAD-Long | `configs/train/lab6_longformer_4096.yaml --set features.max_length=1024`... (cần ViQuAD-Long train/dev) |
 | Test chéo ViQuAD -> XQuAD-vi, MLQA-vi, VlogQA | `python scripts/evaluate.py --config configs/eval/cross_dataset.yaml --ckpt ...` |
 | Latency / VRAM | `configs/eval/latency.yaml` (mỗi lần một câu hỏi, có warm-up) |
+| **So sánh tốc độ suy luận mọi mô hình** (cùng câu hỏi, cùng GPU, một câu mỗi lần + thông lượng theo lô) | `python scripts/bench_inference.py --config configs/eval/speed_all.yaml --models-root <thư mục chứa các run>` (xem mục "Đo tốc độ suy luận") |
 | Tổng hợp nhiều run (mean ± std qua seed 42, 123, 2026), vẽ đường loss/F1 | `python scripts/summarize_runs.py runs/*-b_viquad_xlmr_base --plot` |
 
 Ghi chú:
@@ -198,6 +199,33 @@ python scripts/train.py --config configs/train/b_viquad_xlmr_base.yaml --no-chec
 
 `--no-checkpoint` (tương đương `training.save_checkpoints=false`) bỏ qua mọi thao tác ghi: không `last`, không `best`, không test cuối,
 không export. Log, `metrics.jsonl` và `run.json` vẫn có. Dùng khi chỉ muốn đo throughput / VRAM của một cấu hình.
+
+### Đo tốc độ suy luận của mọi mô hình (`scripts/bench_inference.py`)
+
+So sánh công bằng: **cùng câu hỏi** (200 câu `vlogqa-test` có đáp án và 200 câu `viquad2-test` có đáp án, `max_questions` + `sample_seed: 42`, hash của danh sách id nằm
+trong `inputs.json`; tùy chọn 25 câu x 12 biến thể ViQuAD-Long ở `configs/eval/speed_viquad_long.yaml`), **cùng GPU**, cùng giao thức, mô hình lấy từ thư mục `export/`
+của từng run (fp16 trên đĩa; nạp lại theo độ chính xác `auto`: **bf16 trên L4, fp16 trên T4**, ghi trong `results.json`).
+
+```bash
+python scripts/bench_inference.py --config configs/eval/speed_all.yaml --models-root /content/work/models --set run.name=speed_all_l4
+python scripts/bench_inference.py --config configs/eval/speed_viquad_long.yaml --models-root /content/work/models --set run.name=speed_viquad_long_l4
+python scripts/summarize_speed.py --run L4=runs/<speed_all_l4> --run T4=runs/<speed_all_t4> --out speed_report.md   # hai GPU cạnh nhau
+```
+
+`--models-root` chứa `<run-id>/export` (cấu hình dùng mẫu `*-b_viquad_mbert/export`, lấy run mới nhất). Mỗi ô (mô hình x tập x chiến lược) ghi ngay `cells/*.json` và
+`per_question/*.jsonl`; `--resume <thư mục run>` bỏ qua các ô đã xong, `--only-models "A,B"` chỉ chạy vài mô hình, `--report-only` dựng lại `results.md/json`.
+
+* **Độ trễ, batch size 1**: một câu hỏi mỗi lần, sau khi khởi động (`warmup_examples`), đo P50/P95/trung bình **từ đầu đến cuối** (tách từ gồm PyVi cho PhoBERT, retrieval BM25,
+  ghép cửa sổ, copy lên GPU, forward, copy về, giải mã span). Kèm: thời gian GPU của riêng `model.forward` (CUDA events), tách giai đoạn tokenize/retrieve/reader/decode, `pyvi_ms`
+  (thời gian trong bộ tách từ), số cửa sổ và số token mô hình đọc mỗi câu, VRAM đỉnh (đã gồm trọng số), EM/F1 của chính các dự đoán đó.
+* **Thông lượng theo lô**: cùng câu hỏi, 8 câu mỗi lượt và tối đa 32.768 token mỗi lần forward (`batched_*` trong config); chỉ trên các tập ghi ở `batched_datasets`.
+* Số cửa sổ mỗi lần forward ở bước một-câu là `8192 // độ dài cửa sổ` (16 x 512, 2 x 4096, 1 x 8192), giống nhau cho mọi mô hình.
+* **PhoBERT**: bộ nhớ đệm tách từ theo tài liệu bị tắt (`clear_encoder_cache`), nên mỗi câu hỏi trả giá tách từ cả tài liệu bằng PyVi (như khi người dùng đưa tài liệu mới). Adapter
+  tách từ cả tài liệu rồi mới lấy cửa sổ đầu, nên chiến lược `truncation` của PhoBERT không rẻ hơn về PyVi.
+* Chiến lược lấy cửa sổ đã dùng khi huấn luyện cho encoder ngắn (512/128; PhoBERT 256/64): `truncation`, `sliding`, `bm25_top3`; encoder dài: `windows_512_128`, `full_2048`,
+  `full_4096`, `full_8192` (chỉ mmBERT-4096 có 8192 vị trí; mô hình khác ghi `n/a`). Hết bộ nhớ GPU ghi `OOM` và chạy tiếp.
+* Độ trễ ở đây gồm cả phần CPU (tokenizer, BM25, PyVi, giải mã), nên phụ thuộc số CPU của máy: VM Colab T4 chỉ có 2 vCPU, L4 có 12. T4 chỉ là **đại diện thô** cho laptop RTX 4060 8 GB
+  (kiến trúc, băng thông bộ nhớ và số CPU đều khác), không thay thế được một lần đo trên chính laptop đó.
 
 ### Hàng đợi và chạy nền
 
@@ -440,7 +468,7 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 290 test, không cần mạng (cần gradio mới chạy test demo)
+pytest                      # 307 test, không cần mạng (cần gradio mới chạy test demo)
 pytest -m network           # thêm 16 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT, XLM-R Longformer, BigBird, PhoBERT Longformer) và model nhỏ từ Hub
 ```
 
@@ -450,6 +478,7 @@ và chạy thật các script `eda -> build_viquad_long -> train -> export -> ev
 `tests/test_sparse_encoders.py`: Longformer / BigBird ngẫu nhiên nhỏ (không tải gì): forward, đệm theo cửa sổ/block, logit token thật không đổi khi đệm,
 offset và span qua pipeline, global attention, BigBird chọn block-sparse/dense theo độ dài rồi quay lại, patch BigBird, bf16, gradient checkpointing,
 export fp16 và nạp lại, và `train.py` + `evaluate.py` chạy thật trên hai mô hình đó.
+`tests/test_speed_bench.py`: giao thức đo tốc độ (ngân sách token mỗi lần forward, độ chính xác auto, bộ đếm forward/PyVi, resume, `n/a`, `OOM`, báo cáo hai GPU cạnh nhau) trên mô hình CPU nhỏ.
 
 ## 10. Checklist ngày thi (2027-01-04)
 
