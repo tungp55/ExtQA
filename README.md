@@ -230,6 +230,25 @@ Kiểm tra giữa chừng: `tail /content/work/autostop.log` (phải có dòng `
 Đừng khởi động lại kernel sau khi đã cài luồng canh. Sau khi VM tự biến mất, kiểm tra từ máy của bạn (không cần CLI):
 `rclone cat gdrive:CaoHoc2026/WORKSPACE/runs/btl_nlp/finalize_status.txt` (phải có `verdict: SYNC_OK`), rồi archive sang `gmail:` như thường lệ.
 
+**VM bị thu hồi khi kernel rảnh (đã xảy ra 2026-12-08).** Colab thu hồi VM nếu kernel Jupyter không có hoạt động khoảng 20 phút,
+**kể cả khi GPU đang chạy 100% bằng tiến trình `nohup`**: một VM L4 đang train biến mất sau 38 phút vì từ lúc khởi chạy đến lúc gọi
+lại lần đầu là 23 phút không có lệnh `colab exec` nào. Vì vậy trong lúc hàng đợi chạy phải có một lệnh `colab exec` rất nhẹ (ví dụ
+`tail` của log) **ít nhất mỗi 8-10 phút**, chạy từ vòng lặp nền trên máy của bạn. Luồng canh tự dừng không thay thế việc này (luồng
+nền trong kernel không tính là hoạt động). Đăng nhập CLI chỉ cần còn hiệu lực trong suốt thời gian đó (khoảng 16 giờ), không cần ở
+lúc hàng đợi kết thúc.
+
+**Tiếp tục train trên VM mới khi VM cũ mất.** `checkpoints/last` (ghi mỗi `save_every_steps`) được vòng sync đẩy lên Drive cùng thư
+mục run (`SYNC_INTERVAL=600` cho run dài). Trên VM mới, sau khi chạy `vm_setup.sh` và đưa `[gdrive]` lên:
+
+```bash
+R=20261208-xxxxxx-vlogqa_mmbert_long4096          # tên thư mục run đã sync
+rclone copy gdrive:CaoHoc2026/WORKSPACE/runs/btl_nlp/$R /content/work/runs/$R --transfers 4
+EXTQA_RUNS_ROOT=/content/work/runs EXTQA_LOCAL_CKPT_DIR=/content/work/ckpt EXTQA_DATA_ROOT=/content/work/data \
+    python scripts/train.py --resume /content/work/runs/$R
+```
+
+(đường dẫn resume được test tự động: `tests/test_checkpoint_staging.py::test_training_with_staging_resumes_from_the_run_copy_on_a_new_vm`).
+
 ### Resume khi VM bị thu hồi
 
 Cuối mỗi epoch (và mỗi `save_every_steps` nếu đặt) trainer ghi `checkpoints/last/training_state.pt`
