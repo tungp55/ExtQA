@@ -139,6 +139,29 @@ Ghi chú:
 * Chạy dài trên VM: dùng hàng đợi (mục "Hàng đợi và chạy nền" bên dưới), hoặc
   `nohup python scripts/train.py ... > train.out 2>&1 &` rồi `tail -f runs/*/train.log`.
 
+### Encoder attention thưa trên VlogQA (Longformer, BigBird, Longformer tiếng Việt)
+
+Ba cấu hình huấn luyện có cùng dữ liệu, cửa sổ 4096 / bước 256, 2 epoch, batch hiệu dụng 16 (2 x 8) và seed 42 như `vlogqa_mmbert_long4096.yaml`
+(một test trong `tests/test_config.py` kiểm tra điều đó); đánh giá dùng `configs/eval/c_long_encoder_sparse.yaml` (giống `c_long_encoder.yaml`
+nhưng không có `full_8192`, vì Longformer/BigBird chỉ có 4096 vị trí). Trên GPU L4 (22 GB) thêm `--set training.gradient_checkpointing=false`
+(nhanh hơn khoảng 30%, đỉnh VRAM 14 GB cho XLM-R Longformer và 13 GB cho BigBird; chỉ đổi tốc độ, không đổi kết quả). Hàng đợi mẫu:
+
+```text
+train --config configs/train/vlogqa_longformer4096.yaml --set training.gradient_checkpointing=false
+evaluate --config configs/eval/c_long_encoder_sparse.yaml --ckpt $(ls -d /content/work/runs/*-vlogqa_longformer4096 | tail -1)/export --set run.name=c_long_encoder__vlogqa_longformer4096_v2
+evaluate --config configs/eval/cross_dataset.yaml --ckpt $(ls -d /content/work/runs/*-vlogqa_longformer4096 | tail -1)/export --set run.name=cross_dataset__vlogqa_longformer4096
+```
+
+Tốc độ đo trên L4 (bf16, 4096 token, batch hiệu dụng 16): XLM-R Longformer 9.958 cửa sổ, 1,9 mẫu/s không checkpointing (1,4 có), 2 epoch khoảng 2,9 giờ;
+BigBird 15.631 cửa sổ (tokenizer tiếng Anh cần nhiều cửa sổ hơn), 2,6 mẫu/s, 2 epoch khoảng 3,3 giờ; mmBERT-4096 tham chiếu 1,9 giờ.
+Mỗi mô hình cộng thêm khoảng 25 phút cho đánh giá dev, test, export và export check, rồi khoảng 40 phút cho hai lần `evaluate`.
+
+**Longformer tiếng Việt (tùy chọn, chưa chạy):** `configs/train/vlogqa_phobert_longformer4096.yaml` (`bluenguyen/longformer-phobert-base-4096`; cần `pyvi`,
+đã có trong `requirements.txt`). Đã đo 30 bước: 9.483 cửa sổ, 1.186 bước cho 2 epoch, 2,3 mẫu/s với gradient checkpointing (đỉnh VRAM 3,5 GB), nên
+khoảng 2,3 giờ cho 2 epoch; chưa thử tắt checkpointing cho mô hình này. Chạy bằng cùng hàng đợi như trên, thay `vlogqa_longformer4096` bằng
+`vlogqa_phobert_longformer4096` (cả ba mục). Mô hình có ít lượt tải (khoảng 50) và không ghi giấy phép: ghi rõ trong báo cáo. Tài khoản Colab này
+chỉ mở được **2 phiên GPU cùng lúc** (phiên thứ ba bị từ chối "Allocation refused (precondition failed)"), nên chạy mô hình này khi một VM đã xong.
+
 ### Checkpoint: ghi cục bộ rồi copy nền lên Drive
 
 Ghi file 3 GB thẳng vào mount Drive làm treo huấn luyện 30 giây đến vài phút mỗi lần (GPU vẫn bị tính tiền). Vì vậy:
