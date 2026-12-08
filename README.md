@@ -189,7 +189,7 @@ dựa vào `colab stop` ở cuối. Thay vào đó hàng đợi tự dọn **nga
 |---|---|
 | `scripts/sync_loop.sh` | mỗi 15 phút (đổi bằng `SYNC_INTERVAL`) hai lượt `rclone copy` sang Drive: (1) các file đã xong (`--min-age 2m`), (2) riêng `*.log`, `*.jsonl`, `*.json`, `*.txt` **không** có `--min-age` (`train.log` và `metrics.jsonl` được ghi lại mỗi ~2 phút nên lượt 1 không bao giờ lấy được chúng). Ghi pid vào `/content/work/sync.pid` |
 | `scripts/run_queue.sh --finalize` | khi hàng đợi kết thúc **vì bất kỳ lý do nào** (xong, mục lỗi, SIGTERM/SIGINT, abort do `set -u`) chạy `scripts/queue_finalize.sh` từ một `trap EXIT`. SIGKILL là trường hợp duy nhất không bắt được |
-| `scripts/queue_finalize.sh` | (a) dừng vòng sync; (b) `rclone copy` lần cuối toàn bộ thư mục runs, **không** có `--min-age`, thử lại tối đa 3 lần; (c) `rclone check --one-way`, ghi `finalize_status.txt` rồi upload nó lên Drive (`runs/btl_nlp/finalize_status.txt`); (d) xóa `rclone.conf` và token Hugging Face (`shred -u`, không được thì `rm`); (e) ghi file cờ `/content/work/QUEUE_DONE` |
+| `scripts/queue_finalize.sh` | (a) dừng vòng sync; (b) `rclone copy` lần cuối toàn bộ thư mục runs, **không** có `--min-age`, thử lại tối đa 3 lần; (c) `rclone check --one-way`, ghi `finalize_status.txt` rồi upload nó lên Drive (`runs/btl_nlp/finalize_status_<ngày-giờ UTC>.txt`, tên mới cho mỗi hàng đợi nên không ghi đè bản cũ); (d) xóa `rclone.conf` và token Hugging Face (`shred -u`, không được thì `rm`); (e) ghi file cờ `/content/work/QUEUE_DONE` |
 | `scripts/colab_autostop.py` | luồng canh **bên trong kernel Jupyter**: thấy `QUEUE_DONE` thì gọi `google.colab.runtime.unassign()`, không được thì POST thẳng tới `http://$TBE_RUNTIME_ADDR/unassign` (chính là lời gọi mà hàm trên thực hiện trước tiên). Không được cả hai thì chỉ ghi log và để VM idle (Colab sẽ tự thu hồi, lúc đó bí mật đã bị xóa). Log ở `/content/work/autostop.log` |
 
 Lý do luồng canh phải nằm trong kernel: `runtime.unassign()` kết thúc bằng một lời gọi qua kênh frontend của notebook, mà một tiến
@@ -198,7 +198,7 @@ sau khi ghi `QUEUE_DONE` mà VM vẫn còn sống.
 
 **An toàn.** `--finalize` mặc định TẮT (nó xóa thông tin đăng nhập; chạy nhầm trên máy của bạn sẽ xóa `~/.config/rclone/rclone.conf`).
 Nếu bước copy hoặc check cuối **không** xác nhận được kết quả đã lên Drive thì bí mật vẫn bị xóa nhưng VM **không** bị giải phóng
-(kết quả chỉ còn trên ổ VM; `finalize_status.txt` ghi `verdict: SYNC_INCOMPLETE`). Ép giải phóng bằng
+(kết quả chỉ còn trên ổ VM; file `finalize_status_*.txt` ghi `verdict: SYNC_INCOMPLETE`). Ép giải phóng bằng
 `FINALIZE_SHUTDOWN_ON_FAILED_SYNC=1`. Gỡ lỗi mà không tắt VM: `--no-shutdown` (hoặc `FINALIZE_NO_SHUTDOWN=1`), khi đó chỉ ghi
 `QUEUE_CLEANED`, không ghi `QUEUE_DONE`.
 
@@ -232,7 +232,7 @@ echo $! > /content/work/queue.pid
 
 Kiểm tra giữa chừng: `tail /content/work/autostop.log` (phải có dòng `armed ... TBE_RUNTIME_ADDR set`), `tail /content/logs/sync.log`.
 Đừng khởi động lại kernel sau khi đã cài luồng canh. Sau khi VM tự biến mất, kiểm tra từ máy của bạn (không cần CLI):
-`rclone cat gdrive:CaoHoc2026/WORKSPACE/runs/btl_nlp/finalize_status.txt` (phải có `verdict: SYNC_OK`), rồi archive sang `gmail:` như thường lệ.
+`rclone lsf gdrive:CaoHoc2026/WORKSPACE/runs/btl_nlp | grep finalize_status` rồi `rclone cat` file mới nhất (phải có `verdict: SYNC_OK`), rồi archive sang `gmail:` như thường lệ.
 
 **VM bị thu hồi khi kernel rảnh (đã xảy ra 2026-12-08).** Colab thu hồi VM nếu kernel Jupyter không có hoạt động khoảng 20 phút,
 **kể cả khi GPU đang chạy 100% bằng tiến trình `nohup`**: một VM L4 đang train biến mất sau 38 phút vì từ lúc khởi chạy đến lúc gọi

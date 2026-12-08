@@ -8,7 +8,8 @@
 # Steps, always in this order, each one runs even when an earlier one failed:
 #   a. stop the periodic sync loop (scripts/sync_loop.sh)
 #   b. final `rclone copy <runs root> <Drive runs path>` with NO --min-age (retried)
-#   c. `rclone check --one-way` -> status file, uploaded to Drive as finalize_status.txt
+#   c. `rclone check --one-way` -> status file, uploaded to Drive as finalize_status_<UTC date-time>.txt
+#      (a new name per queue: an earlier status file on Drive is never overwritten)
 #   d. delete the rclone config and the Hugging Face token (shred -u, else rm)
 #   e. release the runtime: write the sentinel $WORK_DIR/QUEUE_DONE (the watcher thread in the
 #      kernel, scripts/colab_autostop.py, calls google.colab.runtime.unassign() when it sees it).
@@ -39,7 +40,7 @@ QUEUE_RC="${FINALIZE_QUEUE_RC:-unknown}"
 SYNC_PIDFILE="${FINALIZE_SYNC_PIDFILE:-$WORK_DIR/sync.pid}"
 STOP_FILE="${FINALIZE_STOP_FILE:-$WORK_DIR/STOP_SYNC}"
 STATUS_FILE="${FINALIZE_STATUS_FILE:-$WORK_DIR/finalize_status.txt}"
-REMOTE_STATUS_NAME="${FINALIZE_REMOTE_STATUS_NAME:-finalize_status.txt}"
+REMOTE_STATUS_NAME="${FINALIZE_REMOTE_STATUS_NAME:-finalize_status_$(date -u +%Y%m%d-%H%M%S).txt}"
 LOG_FILE="${FINALIZE_LOG_FILE:-$WORK_DIR/finalize.log}"
 SENTINEL="${FINALIZE_SENTINEL:-$WORK_DIR/QUEUE_DONE}"
 CLEANED_MARKER="${FINALIZE_CLEANED_MARKER:-$WORK_DIR/QUEUE_CLEANED}"

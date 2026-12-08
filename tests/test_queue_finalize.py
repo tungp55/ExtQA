@@ -160,6 +160,13 @@ def vm(tmp_path):
     return Vm(tmp_path)
 
 
+def remote_status(vm: Vm) -> str:
+    """The status file the finalizer uploaded (its name carries the UTC date-time)."""
+    files = list(vm.remote_dir.glob("finalize_status_*.txt"))
+    assert len(files) == 1, files
+    return files[0].read_text()
+
+
 def finalizer_calls(vm: Vm) -> list[str]:
     """rclone calls made by the finalizer (the sync loop's own calls carry --min-age or --filter)."""
     return [c for c in vm.calls() if "--min-age" not in c and "--filter" not in c]
@@ -204,7 +211,7 @@ def test_finalize_happy_path_order_and_result(vm):
     # everything reached Drive, with the status file
     assert (vm.remote_dir / "20261208-000000-demo" / "metrics.jsonl").read_text() == "metrics"
     assert (vm.remote_dir / "queue_status.txt").exists()
-    status = (vm.remote_dir / "finalize_status.txt").read_text()
+    status = remote_status(vm)
     assert "verdict: SYNC_OK" in status and "check_rc: 0" in status and "queue_exit_code: 0" in status
     assert "fake check finished rc=0" in status
 
@@ -231,7 +238,7 @@ def test_finalize_retries_a_failed_copy(vm):
     completed = vm.finalize(FAKE_FAIL_COPY_TIMES="1", FINALIZE_COPY_ATTEMPTS="3")
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert sum(c.startswith("copy ") for c in finalizer_calls(vm)) == 2
-    assert "attempts: 2/3" in (vm.remote_dir / "finalize_status.txt").read_text()
+    assert "attempts: 2/3" in remote_status(vm)
     assert (vm.work / "QUEUE_DONE").exists()
 
 
@@ -244,7 +251,7 @@ def test_finalize_failed_sync_keeps_the_vm_but_still_deletes_secrets(vm):
     assert "NOT releasing the VM" in completed.stdout
     assert "verdict: SYNC_INCOMPLETE" in vm.status.read_text()
     # the status file is still uploaded (the status upload does not use copy)
-    assert "SYNC_INCOMPLETE" in (vm.remote_dir / "finalize_status.txt").read_text()
+    assert "SYNC_INCOMPLETE" in remote_status(vm)
 
 
 def test_finalize_failed_sync_can_be_forced_to_release(vm):
@@ -401,7 +408,7 @@ def test_run_queue_finalize_after_success(vm):
     rc, out = run_queue(vm, "configs/train/one.yaml", "--finalize")
     assert rc == 0, out
     assert "finalizing the queue (exit code 0)" in out
-    status = (vm.remote_dir / "finalize_status.txt").read_text()
+    status = remote_status(vm)
     assert "queue_exit_code: 0" in status and "verdict: SYNC_OK" in status
     # the final queue_status.txt line was written before the copy
     assert "queue finished: 1 ok, 0 failed" in (vm.remote_dir / "queue_status.txt").read_text()
@@ -413,7 +420,7 @@ def test_run_queue_finalize_after_success(vm):
 def test_run_queue_finalize_after_failed_items_keeps_the_queue_exit_code(vm):
     rc, out = run_queue(vm, "configs/train/fail_me.yaml", "configs/train/ok.yaml", "--finalize")
     assert rc == 1, out
-    assert "queue_exit_code: 1" in (vm.remote_dir / "finalize_status.txt").read_text()
+    assert "queue_exit_code: 1" in remote_status(vm)
     assert not vm.conf.exists()
     assert (vm.work / "QUEUE_DONE").exists()
 
@@ -438,7 +445,7 @@ def test_run_queue_finalize_after_sigterm(vm):
     out, _ = proc.communicate(timeout=60)
     assert proc.returncode == 143, out
     assert "INTERRUPTED" in status.read_text()
-    assert "queue_exit_code: 143" in (vm.remote_dir / "finalize_status.txt").read_text()
+    assert "queue_exit_code: 143" in remote_status(vm)
     assert not vm.conf.exists()
     assert (vm.work / "QUEUE_DONE").exists()
 
