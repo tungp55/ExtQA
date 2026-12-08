@@ -206,6 +206,52 @@ exit 0
     assert "pip: -m pip install -q -e . --no-deps" in calls
 
 
+def test_vm_setup_upgrades_protobuf_only_when_sentencepiece_cannot_import(tmp_path):
+    """sentencepiece 0.2.3 + protobuf 6.33 (Colab, 2026-12): the pb2 import fails, so protobuf is upgraded."""
+    code, datasets = make_fake_drive(tmp_path)
+
+    def run(import_works: bool):
+        log = tmp_path / f"pip_{import_works}.log"
+        state = tmp_path / f"upgraded_{import_works}"
+        stub = make_executable(
+            tmp_path / f"stub_{import_works}",
+            f"""#!/usr/bin/env bash
+if [ "$1" = "-" ]; then cat > /dev/null; echo "torch==9.9.9"; exit 0; fi
+if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
+    echo "pip: $*" >> "$STUB_LOG"
+    case "$*" in *protobuf*) touch "{state}" ;; esac
+    exit 0
+fi
+if [ "$1" = "-c" ] && [[ "$2" == *sentencepiece_model_pb2* ]]; then
+    if [ "{int(import_works)}" = "1" ] || [ -e "{state}" ]; then exit 0; else exit 1; fi
+fi
+exit 0
+""",
+        )
+        completed = run_bash(
+            SCRIPTS / "vm_setup.sh",
+            "xquad-vi-v1",
+            env={
+                "CODE_SRC": str(code),
+                "CODE_DEST": str(tmp_path / f"vm_code_{import_works}"),
+                "DRIVE_DATASETS": str(datasets),
+                "DATA_ROOT": str(tmp_path / f"vm_data_{import_works}"),
+                "PYTHON_BIN": str(stub),
+                "STUB_LOG": str(log),
+            },
+        )
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        return log.read_text(), completed.stdout
+
+    calls, _ = run(import_works=True)
+    assert "protobuf" not in calls.replace(
+        "requirements", ""
+    )  # nothing to repair: nothing upgraded
+    calls, output = run(import_works=False)
+    assert "pip: -m pip install -q -U protobuf>=7" in calls
+    assert "sentencepiece_model_pb2 OK" in output or "WARNING" not in output
+
+
 def test_vm_setup_fails_clearly_when_drive_is_not_mounted(tmp_path):
     completed = run_bash(
         SCRIPTS / "vm_setup.sh",

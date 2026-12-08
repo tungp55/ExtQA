@@ -67,6 +67,17 @@ PY
     "$PYTHON_BIN" -m pip install -q -r requirements.txt -c "$constraints"
     "$PYTHON_BIN" -m pip install -q -e . --no-deps
     rm -f "$constraints"
+
+    # Tokenizers that ship only a SentencePiece file (markussagen/xlm-roberta-longformer-base-4096,
+    # google/bigbird-roberta-base) are converted with sentencepiece's protobuf classes. On the Colab image of
+    # 2026-12 (protobuf 6.33.6, sentencepiece 0.2.3 generated with protobuf 7.36) that import fails with
+    # "Detected incompatible Protobuf Gencode/Runtime versions": upgrade protobuf, but only when it is needed.
+    if ! "$PYTHON_BIN" -c "from sentencepiece import sentencepiece_model_pb2" >/dev/null 2>&1; then
+        echo "sentencepiece_model_pb2 does not import with the installed protobuf: upgrading protobuf"
+        "$PYTHON_BIN" -m pip install -q -U "protobuf>=7" || echo "WARNING: protobuf upgrade failed"
+        "$PYTHON_BIN" -c "from sentencepiece import sentencepiece_model_pb2; print('sentencepiece_model_pb2 OK')" \
+            || echo "WARNING: SentencePiece-only tokenizers (XLM-R Longformer, BigBird) will not load"
+    fi
 fi
 
 echo "=== 4/4 datasets"
