@@ -106,3 +106,14 @@ def test_overrides_can_index_into_lists():
     assert raw["data"]["train"][0]["options"] == {"dev_fraction": 0.2}
     with pytest.raises(ConfigError):
         apply_overrides(raw, ["data.train.5.max_examples=1"])
+
+
+def test_every_shipped_training_config_loads():
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parents[1] / "configs" / "train"
+    paths = sorted(folder.glob("*.yaml"))
+    assert paths
+    for path in paths:
+        config = load_config(path, ExperimentConfig)
+        assert config.run.name == path.stem, path.name  # the run name matches the file name
