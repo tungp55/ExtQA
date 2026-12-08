@@ -3,10 +3,15 @@
 #
 #   nohup bash scripts/sync_loop.sh > /dev/null 2>&1 &
 #
-# Every SYNC_INTERVAL seconds: `rclone copy <src> <dest> --min-age 2m` (files younger than
-# 2 minutes may still be written, they are picked up by the next round). It stops when the file
-# STOP_FILE exists or when it receives SIGTERM (scripts/queue_finalize.sh does both before its
-# final, complete copy).
+# Every SYNC_INTERVAL seconds, two passes:
+#   1. `rclone copy <src> <dest> --min-age 2m`: files younger than 2 minutes may still be being
+#      written (checkpoints), they are picked up by the next round;
+#   2. `rclone copy` WITHOUT --min-age of only *.log, *.jsonl, *.json and *.txt: train.log and
+#      metrics.jsonl are rewritten every ~2 minutes during training, so pass 1 would never
+#      upload them (they are the proof of training and must survive a lost VM). They are small
+#      and only appended to, so copying them while they grow is safe.
+# It stops when the file STOP_FILE exists or when it receives SIGTERM (scripts/queue_finalize.sh
+# does both before its final, complete copy).
 #
 # Environment (all optional):
 #   SYNC_SRC        default /content/work/runs
@@ -48,7 +53,14 @@ while [ ! -f "$STOP_FILE" ]; do
     wait "$child"
     rc=$?
     child=""
-    echo "$(date '+%F %T') sync done rc=$rc" >> "$LOG"
+    rclone copy "$SRC" "$DEST" --transfers 4 \
+        --filter '+ *.log' --filter '+ *.jsonl' --filter '+ *.json' --filter '+ *.txt' --filter '- *' \
+        -q >> "$LOG" 2>&1 &
+    child=$!
+    wait "$child"
+    rc_logs=$?
+    child=""
+    echo "$(date '+%F %T') sync done rc=$rc logs_rc=$rc_logs" >> "$LOG"
     [ -f "$STOP_FILE" ] && break
     sleep "$INTERVAL" &
     child=$!

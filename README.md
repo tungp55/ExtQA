@@ -183,7 +183,7 @@ dựa vào `colab stop` ở cuối. Thay vào đó hàng đợi tự dọn **nga
 
 | Thành phần | Việc làm |
 |---|---|
-| `scripts/sync_loop.sh` | mỗi 15 phút `rclone copy` các file run đã xong (`--min-age 2m`) sang Drive. Ghi pid vào `/content/work/sync.pid` |
+| `scripts/sync_loop.sh` | mỗi 15 phút (đổi bằng `SYNC_INTERVAL`) hai lượt `rclone copy` sang Drive: (1) các file đã xong (`--min-age 2m`), (2) riêng `*.log`, `*.jsonl`, `*.json`, `*.txt` **không** có `--min-age` (`train.log` và `metrics.jsonl` được ghi lại mỗi ~2 phút nên lượt 1 không bao giờ lấy được chúng). Ghi pid vào `/content/work/sync.pid` |
 | `scripts/run_queue.sh --finalize` | khi hàng đợi kết thúc **vì bất kỳ lý do nào** (xong, mục lỗi, SIGTERM/SIGINT, abort do `set -u`) chạy `scripts/queue_finalize.sh` từ một `trap EXIT`. SIGKILL là trường hợp duy nhất không bắt được |
 | `scripts/queue_finalize.sh` | (a) dừng vòng sync; (b) `rclone copy` lần cuối toàn bộ thư mục runs, **không** có `--min-age`, thử lại tối đa 3 lần; (c) `rclone check --one-way`, ghi `finalize_status.txt` rồi upload nó lên Drive (`runs/btl_nlp/finalize_status.txt`); (d) xóa `rclone.conf` và token Hugging Face (`shred -u`, không được thì `rm`); (e) ghi file cờ `/content/work/QUEUE_DONE` |
 | `scripts/colab_autostop.py` | luồng canh **bên trong kernel Jupyter**: thấy `QUEUE_DONE` thì gọi `google.colab.runtime.unassign()`, không được thì POST thẳng tới `http://$TBE_RUNTIME_ADDR/unassign` (chính là lời gọi mà hàm trên thực hiện trước tiên). Không được cả hai thì chỉ ghi log và để VM idle (Colab sẽ tự thu hồi, lúc đó bí mật đã bị xóa). Log ở `/content/work/autostop.log` |

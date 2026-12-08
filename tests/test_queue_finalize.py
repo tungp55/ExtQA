@@ -31,7 +31,7 @@ orig="$*"
 pos=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --transfers|--checkers|--min-age|--exclude) shift 2 ;;
+        --transfers|--checkers|--min-age|--exclude|--filter) shift 2 ;;
         -*) shift ;;
         *) pos+=("$1"); shift ;;
     esac
@@ -161,8 +161,8 @@ def vm(tmp_path):
 
 
 def finalizer_calls(vm: Vm) -> list[str]:
-    """rclone calls made by the finalizer (the sync loop's own calls carry --min-age)."""
-    return [c for c in vm.calls() if "--min-age" not in c]
+    """rclone calls made by the finalizer (the sync loop's own calls carry --min-age or --filter)."""
+    return [c for c in vm.calls() if "--min-age" not in c and "--filter" not in c]
 
 
 # --------------------------------------------------------------------------- #
@@ -336,6 +336,12 @@ def test_sync_loop_copies_with_min_age_and_stops_on_sigterm(vm):
         assert int((vm.work / "sync.pid").read_text()) == proc.pid
         first = [c for c in vm.calls() if c.startswith("copy ")][0]
         assert "--min-age 2m" in first and "*.copying" in first
+        # second pass: logs/metrics are copied without --min-age (they are rewritten every ~2 min)
+        deadline = time.time() + 10
+        while time.time() < deadline and sum(c.startswith("copy ") for c in vm.calls()) < 2:
+            time.sleep(0.05)
+        second = [c for c in vm.calls() if c.startswith("copy ")][1]
+        assert "--min-age" not in second and "+ *.log" in second and "+ *.jsonl" in second and "- *" in second
         copied = vm.remote_dir / "20261208-000000-demo" / "metrics.jsonl"
         deadline = time.time() + 10
         while time.time() < deadline and not copied.exists():  # the call is logged before it copies
