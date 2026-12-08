@@ -164,7 +164,7 @@ Kết quả đã đo (2026-12-08, L4, bf16, 2 epoch, seed 42, commit 02293d9; te
 | XLM-R Longformer 4096 | 9.958 (623 bước/epoch) | 3,03 giờ | 68,01 (epoch 1: 64,12) | 46,99 / 67,96 [65,60; 70,25] | 35,77 / 59,65 |
 | BigBird (tiếng Anh) 4096 | 15.631 (977 bước/epoch) | 3,34 giờ | 27,67 (epoch 1: 21,86) | 12,90 / 27,12 [24,89; 29,30] | 4,71 / 19,62 |
 
-BigBird thấp vì từ vựng tiếng Anh (khoảng 15% `<unk>` trên VlogQA), không phải vì attention thưa: xem phần giới hạn ở mục 8.
+BigBird thấp hơn nhiều: mô hình chỉ học tiếng Anh và từ vựng của nó cho khoảng 15% `<unk>` trên VlogQA (mục 8). Thí nghiệm này không tách riêng ảnh hưởng của attention thưa khỏi ảnh hưởng của tokenizer/tiền huấn luyện tiếng Anh.
 
 **Longformer tiếng Việt (tùy chọn, chưa chạy):** `configs/train/vlogqa_phobert_longformer4096.yaml` (`bluenguyen/longformer-phobert-base-4096`; cần `pyvi`,
 đã có trong `requirements.txt`). Đã đo 30 bước: 9.483 cửa sổ, 1.186 bước cho 2 epoch, 2,3 mẫu/s với gradient checkpointing (đỉnh VRAM 3,5 GB), nên
