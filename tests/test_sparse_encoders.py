@@ -267,6 +267,24 @@ def test_bigbird_is_block_sparse_only_on_long_inputs_and_switches_back(
     assert model.encoder.attention_type == "block_sparse"
     torch.testing.assert_close(first, again)
 
+    # a switch only swaps references (Hugging Face would build 12 new modules each time)
+    attention = model.encoder.encoder.layer[0].attention
+    sparse_module = attention.self
+    run(40)
+    dense_module = attention.self
+    run(96)
+    assert attention.self is sparse_module
+    run(40)
+    assert attention.self is dense_module
+    assert set(model.state_dict()) == set(
+        make_tiny_model(bert_tokenizer, kind="bigbird").state_dict()
+    )  # the cached variant is not a registered submodule: no duplicate weights in checkpoints
+    model.train()
+    run_ids = torch.randint(5, 100, (1, 96))
+    model(run_ids, torch.ones_like(run_ids))  # train mode, long input: switches to sparse
+    assert attention.self is sparse_module and attention.self.training
+    model.eval()
+
     # sparse and dense attention really are different computations on a long input
     dense = make_tiny_model(bert_tokenizer, kind="bigbird").eval()
     dense.load_state_dict(model.state_dict())

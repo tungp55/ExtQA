@@ -25,6 +25,7 @@ import functools
 import inspect
 import logging
 import textwrap
+from typing import Any
 
 import torch
 
@@ -118,3 +119,33 @@ def unpatch_bigbird_block_sparse() -> None:
     original = getattr(current, "_extqa_original", None)
     if original is not None:
         BigBirdBlockSparseAttention.bigbird_block_sparse_attention = original
+
+
+def switch_attention_type(model: Any, value: str) -> None:
+    """``BigBirdModel.set_attention_type`` that keeps both attention modules of every layer.
+
+    Hugging Face builds a new attention module (new, randomly initialised projection layers that are
+    then discarded) on every call: about 0.1 s per switch for a 12-layer model, which would show up as
+    latency whenever short and long windows alternate. Here each layer builds the other variant once
+    and later switches only swap a reference; the query / key / value layers are shared, so weights,
+    ``state_dict`` keys and ``.half()`` / ``.to()`` behave as before. The variants are kept in a plain
+    dict (not registered as submodules) so they never appear in ``state_dict()``.
+    """
+    if value == model.attention_type:
+        return
+    if value not in ("original_full", "block_sparse"):
+        raise ValueError(f"attention type must be 'original_full' or 'block_sparse', not {value!r}")
+    for index, layer in enumerate(model.encoder.layer):
+        attention = layer.attention
+        variants = attention.__dict__.setdefault("_extqa_variants", {})
+        variants[attention.attention_type] = attention.self
+        if value in variants:
+            attention.self = variants[value]
+            attention.attention_type = value
+        else:
+            attention.set_attention_type(value, layer_idx=index)  # Hugging Face builds it once
+            variants[value] = attention.self
+        attention.self.train(attention.training)  # a cached variant may have missed train()/eval()
+        layer.attention_type = value
+    model.encoder.attention_type = value
+    model.attention_type = value

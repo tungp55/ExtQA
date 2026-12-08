@@ -33,7 +33,7 @@ from safetensors.torch import load_file, save_file
 from torch import nn
 from transformers import AutoConfig, AutoModel, LongformerConfig, LongformerModel
 
-from extqa.models.bigbird_patch import patch_bigbird_block_sparse
+from extqa.models.bigbird_patch import patch_bigbird_block_sparse, switch_attention_type
 
 logger = logging.getLogger(__name__)
 
@@ -273,8 +273,7 @@ class SpanQAModel(nn.Module):
             return  # the user asked for dense attention everywhere
         threshold = (5 + 2 * config.num_random_blocks) * config.block_size
         wanted = "block_sparse" if seq_length > threshold else "original_full"
-        if self.encoder.attention_type != wanted:
-            self.encoder.set_attention_type(wanted)
+        switch_attention_type(self.encoder, wanted)  # no-op when it is already the wanted type
 
     # ------------------------------------------------------------------ construction
 
