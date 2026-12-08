@@ -1,0 +1,61 @@
+# BigBird (google/bigbird-roberta-base, block-sparse attention) reading 4096 tokens per window on VlogQA.
+# Same data, windows (4096 / stride 256), epochs, effective batch (16), seed and evaluation as
+# vlogqa_mmbert_long4096.yaml and vlogqa_longformer4096.yaml.
+# REFERENCE BASELINE, NOT A VIETNAMESE MODEL: no multilingual or Vietnamese BigBird encoder exists on the
+# Hub (searched 2026-12-08); this checkpoint is English-only (BookCorpus / Wikipedia / CC-News) and its
+# 50k SentencePiece vocabulary has no Vietnamese diacritic pieces: about 15% of the tokens of a VlogQA
+# transcript are <unk> and a word costs about 2.7 tokens (XLM-R: 1.06), so a 4096-token window holds about
+# 1500 words. Read its scores as "sparse attention with an English tokenizer", not as a fair BigBird result.
+# Attention: block_sparse (block 64, 3 random blocks, global first/last blocks). Inputs are padded to a multiple
+# of the block size; windows up to 704 tokens run dense attention (BigBird cannot run sparse on them). In
+# eval mode Hugging Face turns the random blocks off (it is deterministic), in training they are on.
+# No global_attention_on_question: BigBird has no per-token global mask (only the ITC first/last blocks).
+# Learning rate 3e-5 (typical for a RoBERTa-base-sized encoder on span QA; not tuned).
+# Run: python scripts/train.py --config configs/train/vlogqa_bigbird4096.yaml
+run:
+  name: vlogqa_bigbird4096
+  output_root: runs
+  seed: 42
+
+data:
+  train:
+    - {dataset: vlogqa-v1, split: train, answerable_only: true}
+  dev:
+    - {dataset: vlogqa-v1, split: dev, answerable_only: true}
+  test:
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+    - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
+
+tokenizer:
+  name: google/bigbird-roberta-base
+  max_question_tokens: 64
+
+model:
+  name: google/bigbird-roberta-base
+  head_dropout: 0.1
+  global_attention_on_question: false
+
+features:
+  max_length: 4096
+  stride: 256
+  negative_keep_prob: 0.5
+
+training:
+  epochs: 2
+  batch_size: 2
+  grad_accum_steps: 8              # effective batch 16
+  learning_rate: 3.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  precision: auto
+  gradient_checkpointing: true     # needed to fit long sequences on a T4 / L4
+  log_every_steps: 20
+  save_every_steps: 200
+  metric_for_best: f1
+  eval_batch_size: 4
+
+decoding:
+  max_answer_length: 64
+  n_best: 20
+
+use_no_answer: false         # every VlogQA question is answerable; CLS is only the target of negative windows

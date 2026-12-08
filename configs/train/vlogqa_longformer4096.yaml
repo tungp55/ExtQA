@@ -1,0 +1,57 @@
+# XLM-R Longformer (markussagen/xlm-roberta-longformer-base-4096) reading 4096 tokens per window on VlogQA.
+# Same data, windows (4096 / stride 256), epochs, effective batch (16), seed and evaluation as
+# vlogqa_mmbert_long4096.yaml, so the two long encoders are compared on equal terms.
+# Sparse attention: sliding window of 512 tokens (attention_window) plus global attention on [CLS] and the
+# question tokens (global_attention_on_question). The checkpoint ships an "xlm-roberta" config; the loader
+# builds a real LongformerModel (see README section 8). Inputs are padded to a multiple of the window.
+# Pretraining caveat: the Longformer conversion was continued-pretrained on English WikiText-103 only, so
+# its 4096-position embeddings never saw Vietnamese (XLM-R itself did).
+# Learning rate 3e-5 (typical for a RoBERTa-base-sized encoder on span QA; not tuned).
+# Run: python scripts/train.py --config configs/train/vlogqa_longformer4096.yaml
+run:
+  name: vlogqa_longformer4096
+  output_root: runs
+  seed: 42
+
+data:
+  train:
+    - {dataset: vlogqa-v1, split: train, answerable_only: true}
+  dev:
+    - {dataset: vlogqa-v1, split: dev, answerable_only: true}
+  test:
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+    - {dataset: viquad2-v1, split: test, answerable_only: true, label: viquad2-test}
+
+tokenizer:
+  name: markussagen/xlm-roberta-longformer-base-4096
+  max_question_tokens: 64
+
+model:
+  name: markussagen/xlm-roberta-longformer-base-4096
+  head_dropout: 0.1
+  global_attention_on_question: true
+
+features:
+  max_length: 4096
+  stride: 256
+  negative_keep_prob: 0.5
+
+training:
+  epochs: 2
+  batch_size: 2
+  grad_accum_steps: 8              # effective batch 16
+  learning_rate: 3.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  precision: auto
+  gradient_checkpointing: true     # needed to fit long sequences on a T4 / L4
+  log_every_steps: 20
+  save_every_steps: 200
+  metric_for_best: f1
+  eval_batch_size: 4
+
+decoding:
+  max_answer_length: 64
+  n_best: 20
+
+use_no_answer: false         # every VlogQA question is answerable; CLS is only the target of negative windows

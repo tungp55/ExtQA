@@ -16,6 +16,10 @@ MODELS = [
     "xlm-roberta-base",
     "jhu-clsp/mmBERT-base",
     "vinai/phobert-base-v2",
+    # sparse-attention long encoders (tokenizer files only; the weights are 0.6-1.1 GB and not needed here)
+    "markussagen/xlm-roberta-longformer-base-4096",
+    "google/bigbird-roberta-base",  # English vocabulary: many <unk> on Vietnamese, offsets must still be exact
+    "bluenguyen/longformer-phobert-base-4096",
 ]
 
 CONTEXT = (
@@ -34,7 +38,8 @@ def make_encoder(name):
 @pytest.mark.parametrize("name", MODELS)
 def test_answer_labels_round_trip(name):
     encoder = make_encoder(name)
-    builder = QAFeatureBuilder(encoder, max_length=128, stride=32)
+    # 512: one window per example even for BigBird's English vocabulary (about 2.7 tokens per word)
+    builder = QAFeatureBuilder(encoder, max_length=512, stride=32)
     examples = [
         make_example(f"e{i}", CONTEXT, "Hỏi gì đó?", answer) for i, answer in enumerate(ANSWERS)
     ]
@@ -76,3 +81,21 @@ def test_hub_loading_path_with_a_tiny_random_model():
     pipeline = LongDocQAPipeline(model, encoder, strategy, DecodingConfig(), torch.device("cpu"))
     prediction = pipeline.answer("Thủ đô là gì?", " ".join(CORPUS * 2))
     assert prediction.n_windows_read >= 1
+
+
+def test_bigbird_tokenizer_unk_rate_and_xlmr_longformer_has_none():
+    """The English BigBird vocabulary loses Vietnamese diacritics; XLM-R's covers them (documented in the README)."""
+    text = " ".join(CORPUS * 3)
+    words = len(text.split())
+    rates = {}
+    for name in ("google/bigbird-roberta-base", "markussagen/xlm-roberta-longformer-base-4096"):
+        encoder = build_window_encoder(TokenizerConfig(name=name))
+        ids = encoder.tokenizer(text, add_special_tokens=False)["input_ids"]
+        unk = sum(1 for token in ids if token == encoder.tokenizer.unk_token_id)
+        rates[name] = (unk / len(ids), len(ids) / words)
+    assert rates["markussagen/xlm-roberta-longformer-base-4096"][0] == 0.0
+    assert rates["google/bigbird-roberta-base"][0] > 0.05  # measured: ~15% on VlogQA transcripts
+    assert (
+        rates["google/bigbird-roberta-base"][1]
+        > 1.5 * rates["markussagen/xlm-roberta-longformer-base-4096"][1]
+    )

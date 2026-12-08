@@ -21,7 +21,8 @@ src/extqa/
     features.py       QAFeatureBuilder (nhãn start/end, stride), QACollator, công thức số cửa sổ
     long_context.py   ViQuADLongBuilder: benchmark dài có kiểm soát (độ dài x vị trí đáp án)
     analysis.py       thống kê cho EDA
-  models/span_qa.py   SpanQAModel = encoder + QAHead, loss, lưu/nạp safetensors
+  models/span_qa.py   SpanQAModel = encoder + QAHead, loss, lưu/nạp safetensors; Longformer/BigBird: bội số độ dài, chọn kiểu attention
+  models/bigbird_patch.py  sửa BigBird của Hugging Face: bỏ ma trận xác suất n x n, chạy được dưới autocast
   training/
     trainer.py        QATrainer (AMP, tích lũy gradient, warmup tuyến tính, resume)
     run_logger.py     RunLogger: thư mục run + train.log + metrics.jsonl + run.json + TensorBoard
@@ -115,7 +116,9 @@ Mỗi lệnh tạo một thư mục `runs/YYYYMMDD-HHMMSS-<tên>/` mới (mục 
 | **Lab 4 / E6-E11** truncation, overlap 0/64/128/256, 256/128 | `python scripts/evaluate.py --config configs/eval/c_window_ablation.yaml --ckpt <run>/checkpoints/best` |
 | **Lab 5 / E12-E17** exhaustive, BM25 top-1/3/5, dense, oracle | `python scripts/evaluate.py --config configs/eval/c_retrieval.yaml --ckpt ...` |
 | Đọc nguyên tài liệu bằng encoder dài (mmBERT 2k/4k/8k) | `configs/eval/c_long_encoder.yaml` |
-| **Lab 6 / E19-E22** Longformer 512...4096 | `configs/train/lab6_longformer_4096.yaml --set features.max_length=1024`... (cần ViQuAD-Long train/dev) |
+| **Encoder attention thưa, fine-tune trên VlogQA** (cùng dữ liệu, cửa sổ 4096/256, 2 epoch, batch hiệu dụng 16, seed 42 với mmBERT-4096) | `configs/train/vlogqa_longformer4096.yaml` (XLM-R Longformer), `vlogqa_bigbird4096.yaml` (BigBird, tham chiếu tiếng Anh), `vlogqa_phobert_longformer4096.yaml` (Longformer tiếng Việt, tùy chọn) |
+| Đọc nguyên tài liệu bằng encoder attention thưa (4096 vị trí, không có `full_8192`) | `configs/eval/c_long_encoder_sparse.yaml` |
+| **Lab 6 / E19-E22** Longformer 512...4096 trên ViQuAD-Long | `configs/train/lab6_longformer_4096.yaml --set features.max_length=1024`... (cần ViQuAD-Long train/dev) |
 | Test chéo ViQuAD -> XQuAD-vi, MLQA-vi, VlogQA | `python scripts/evaluate.py --config configs/eval/cross_dataset.yaml --ckpt ...` |
 | Latency / VRAM | `configs/eval/latency.yaml` (mỗi lần một câu hỏi, có warm-up) |
 | Tổng hợp nhiều run (mean ± std qua seed 42, 123, 2026), vẽ đường loss/F1 | `python scripts/summarize_runs.py runs/*-b_viquad_xlmr_base --plot` |
@@ -369,25 +372,50 @@ rỗng. Báo cáo EM, F1, HasAns, NoAns và P/R/F1 phân loại no-answer. Boots
   `features.negative_keep_prob` để cân bằng.
 * PhoBERT: span bám ranh giới từ (xem mục 7); pyvi chậm (vài phút cho vài nghìn ngữ cảnh), ngữ cảnh được cache theo
   từng ngữ cảnh nên các câu hỏi chung ngữ cảnh chỉ tách từ một lần.
-* `markussagen/xlm-roberta-longformer-base-4096` có `config.json` ghi `model_type: xlm-roberta` (nên `AutoModel` sẽ tạo
-  XLM-R attention dày, **không phải** Longformer) và tên trọng số bắt đầu bằng `roberta.`. `SpanQAModel.from_pretrained_encoder`
-  tự nhận ra (có `attention_window`), dựng `LongformerModel` thật, bỏ tiền tố `roberta.` và `lm_head`, và báo lỗi nếu
-  còn trọng số nào không được nạp (không để khởi tạo ngẫu nhiên âm thầm). Cơ chế này đã test bằng checkpoint giả cùng định
-  dạng; chưa chạy với file trọng số thật 1,1 GB.
-* Longformer / mmBERT cho đầu vào dài cần `gradient_checkpointing` và batch nhỏ; chưa chạy thử trên GPU thật. Cấu hình
-  hyperparameter là điểm xuất phát, chưa tinh chỉnh.
+* `markussagen/xlm-roberta-longformer-base-4096` (Apache-2.0, 250k từ vựng XLM-R) có `config.json` ghi `model_type: xlm-roberta`
+  (nên `AutoModel` sẽ tạo XLM-R attention dày, **không phải** Longformer) và tên trọng số bắt đầu bằng `roberta.`.
+  `SpanQAModel.from_pretrained_encoder` tự nhận ra (có `attention_window`), dựng `LongformerModel` thật, bỏ tiền tố `roberta.`
+  và `lm_head`, và báo lỗi nếu còn trọng số nào không được nạp (không để khởi tạo ngẫu nhiên âm thầm). Cửa sổ trượt 512 token;
+  mô hình được mở rộng lên 4096 vị trí bằng tiền huấn luyện tiếp **chỉ trên WikiText-103 tiếng Anh** (tác giả: nhằm thử có thể
+  bỏ qua tiền huấn luyện dài cho ngôn ngữ ít tài nguyên), nên embedding vị trí 512-4096 chưa thấy tiếng Việt.
+* **Encoder attention thưa** (Longformer, BigBird; `SpanQAModel.length_multiple`): độ dài đầu vào phải là bội của cửa sổ
+  (Longformer, 512 cho XLM-R Longformer) hoặc của `block_size` (BigBird, 64). Hugging Face tự đệm khi thiếu nhưng cảnh báo và sao chép
+  batch, nên `QACollator` đệm sẵn (train: bội chung nhỏ nhất của 8 và giá trị đó; pipeline: đúng giá trị đó). Logit được cắt về độ
+  dài thật của từng cửa sổ trước khi giải mã, nên offset ký tự và span không đổi (có test: kết quả giống hệt khi đệm thêm).
+  Longformer: `model.global_attention_on_question: true` đặt global attention lên `[CLS]` và mọi token trước ngữ cảnh (câu hỏi);
+  cấu hình bật cờ này cho encoder không phải Longformer bị từ chối ngay.
+* **BigBird** (`google/bigbird-roberta-base`, Apache-2.0, **chỉ tiếng Anh**, 4096 vị trí, `block_sparse`, block 64, 3 block ngẫu nhiên):
+  không có BigBird đa ngôn ngữ hay tiếng Việt trên Hub (đã tìm ngày 2026-12-08; chỉ có Hàn, Nhật, Trung, Indonesia nhỏ và DNA), nên đây là
+  **mốc tham chiếu**, không phải mô hình công bằng cho tiếng Việt. Bộ tách từ SentencePiece 50k của nó không có nhiều tổ hợp dấu tiếng
+  Việt: trên văn bản VlogQA khoảng 15% token là `<unk>` và một từ tốn khoảng 2,7 token (XLM-R: 1,06), nên cửa sổ 4096 token chỉ chứa
+  khoảng 1500 từ. Offset ký tự vẫn đúng (token `<unk>` giữ offset của các ký tự nó thay), nhưng mô hình không đọc được phần nội dung đó.
+  Hai chỗ khác với Hugging Face mà code đã xử lý (`models/span_qa.py`, `models/bigbird_patch.py`): (1) BigBird chỉ chạy block-sparse với
+  đầu vào dài hơn `(5 + 2·num_random_blocks)·block_size` = 704 token, ngắn hơn thì chuyển sang attention dày **và không bao giờ chuyển
+  lại** (một cửa sổ ngắn làm mọi cửa sổ 4096 sau đó thành attention dày); ở đây kiểu attention được chọn theo từng lần gọi.
+  Các cửa sổ 512 token của baseline cửa sổ trượt vì vậy luôn chạy attention dày. (2) Phiên bản transformers 5.24-5.26 luôn dựng ma trận
+  xác suất đầy đủ `n x n` sau mỗi lớp (0,8 GB cho 2 cửa sổ 4096 ở bf16) và lỗi dtype dưới autocast; patch bỏ phần dựng ma trận đó
+  (kết quả giống hệt, test so sánh) và chạy lõi attention với một dtype. Khi `eval()` Hugging Face tắt block ngẫu nhiên (xác định),
+  khi train bật (hạt giống theo lớp), nên train và eval không hoàn toàn cùng mẫu attention.
+* `bluenguyen/longformer-phobert-base-4096` (Longformer tiếng Việt: PhoBERT-base chuyển sang Longformer, cửa sổ 256, 4098 vị trí, tiền
+  huấn luyện tiếp 5000 bước MLM trên Binhvq News; thẻ mô hình ít người dùng, không ghi giấy phép) cùng định dạng "Longformer đội lốt"
+  (`roberta.*`), dùng bộ chuyển PhoBERT (pyvi) như mục 7. `configs/train/vlogqa_phobert_longformer4096.yaml` là tùy chọn.
+* Longformer / mmBERT / BigBird cho đầu vào dài cần `gradient_checkpointing` và batch nhỏ. Cấu hình hyperparameter là điểm xuất phát,
+  chưa tinh chỉnh.
 * Đo latency chỉ có nghĩa khi cùng phần cứng, `latency_mode: true` (mỗi lần một câu hỏi, có warm-up).
 
 ## 9. Kiểm thử
 
 ```bash
-pytest                      # 266 test, không cần mạng (cần gradio mới chạy test demo)
-pytest -m network           # thêm 9 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT) và model nhỏ từ Hub
+pytest                      # 289 test, không cần mạng (cần gradio mới chạy test demo)
+pytest -m network           # thêm 16 test dùng tokenizer thật (mBERT, XLM-R, mmBERT, PhoBERT, XLM-R Longformer, BigBird, PhoBERT Longformer) và model nhỏ từ Hub
 ```
 
 Các test chính: round-trip offset cho tokenizer fast và adapter PhoBERT, số cửa sổ khớp công thức, giải mã nhiều cửa sổ
 chồng lấn, metric, bootstrap, ViQuAD-Long (offset, độ dài, vị trí, tính tất định), resume cho kết quả giống chạy liền,
 và chạy thật các script `eda -> build_viquad_long -> train -> export -> evaluate -> infer` trên dữ liệu tổng hợp.
+`tests/test_sparse_encoders.py`: Longformer / BigBird ngẫu nhiên nhỏ (không tải gì): forward, đệm theo cửa sổ/block, logit token thật không đổi khi đệm,
+offset và span qua pipeline, global attention, BigBird chọn block-sparse/dense theo độ dài rồi quay lại, patch BigBird, bf16, gradient checkpointing,
+export fp16 và nạp lại, và `train.py` + `evaluate.py` chạy thật trên hai mô hình đó.
 
 ## 10. Checklist ngày thi (2027-01-04)
 

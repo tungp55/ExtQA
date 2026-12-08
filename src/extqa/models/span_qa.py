@@ -33,6 +33,8 @@ from safetensors.torch import load_file, save_file
 from torch import nn
 from transformers import AutoConfig, AutoModel, LongformerConfig, LongformerModel
 
+from extqa.models.bigbird_patch import patch_bigbird_block_sparse
+
 logger = logging.getLogger(__name__)
 
 MASK_VALUE = -1.0e9  # logits of padding tokens: they can never win the softmax
@@ -40,8 +42,9 @@ WEIGHTS_FILE = "model.safetensors"
 MODEL_META_FILE = "extqa_model.json"
 
 # Model families whose HF class accepts ``add_pooling_layer`` (we do not need the pooler).
-_MODELS_WITH_POOLER = {"bert", "roberta", "xlm-roberta", "longformer", "camembert"}
+_MODELS_WITH_POOLER = {"bert", "roberta", "xlm-roberta", "longformer", "camembert", "big_bird"}
 # RoBERTa-style models reserve two position ids for padding, so usable length is 2 smaller.
+# (BigBird numbers its positions from 0, so all ``max_position_embeddings`` are usable.)
 _PADDING_OFFSET_MODELS = {"roberta", "xlm-roberta", "longformer", "camembert"}
 
 
@@ -149,6 +152,8 @@ class SpanQAModel(nn.Module):
 
     def __init__(self, encoder: nn.Module, head_dropout: float = 0.1) -> None:
         super().__init__()
+        if getattr(encoder.config, "model_type", None) == "big_bird":
+            patch_bigbird_block_sparse()  # no dense n x n matrix, works under autocast (see the module)
         self.encoder = encoder
         self.head_dropout = head_dropout
         self.head = QAHead(encoder.config.hidden_size, dropout=head_dropout)
@@ -171,7 +176,11 @@ class SpanQAModel(nn.Module):
         if token_type_ids is not None:
             encoder_inputs["token_type_ids"] = token_type_ids
         if global_attention_mask is not None:
+            self.require_global_attention()
             encoder_inputs["global_attention_mask"] = global_attention_mask
+
+        if self.is_bigbird:
+            self._sync_bigbird_attention(input_ids.shape[1])
 
         hidden_states = self.encoder(**encoder_inputs).last_hidden_state
         start_logits, end_logits = self.head(hidden_states)
@@ -211,6 +220,61 @@ class SpanQAModel(nn.Module):
     @property
     def num_parameters(self) -> int:
         return sum(parameter.numel() for parameter in self.parameters())
+
+    # ------------------------------------------------------------------ sparse-attention encoders
+
+    @property
+    def is_longformer(self) -> bool:
+        return self.encoder.config.model_type == "longformer"
+
+    @property
+    def is_bigbird(self) -> bool:
+        return self.encoder.config.model_type == "big_bird"
+
+    @property
+    def length_multiple(self) -> int:
+        """Inputs must have a length that is a multiple of this number.
+
+        Longformer slides a window of ``attention_window`` tokens in chunks, so its input length has
+        to be a multiple of the (largest) window; BigBird's block-sparse attention needs a multiple
+        of ``block_size``. Both Hugging Face models pad internally when it is not, but then log a
+        warning and add a copy of every batch, so the collator (:class:`extqa.data.features.QACollator`)
+        pads to this multiple instead. Dense encoders return ``1``.
+        """
+        config = self.encoder.config
+        if self.is_longformer:
+            window = config.attention_window
+            return int(max(window) if isinstance(window, (list, tuple)) else window)
+        if self.is_bigbird:
+            return int(config.block_size)
+        return 1
+
+    def require_global_attention(self) -> None:
+        """Raise unless the encoder understands ``global_attention_mask`` (Longformer only)."""
+        if not self.is_longformer:
+            raise ValueError(
+                f"global attention (model.global_attention_on_question) needs a Longformer encoder, "
+                f"not {self.encoder.config.model_type!r}"
+            )
+
+    def _sync_bigbird_attention(self, seq_length: int) -> None:
+        """Pick block-sparse or dense attention for *this* input length, and switch back later.
+
+        BigBird cannot run block-sparse attention on inputs of at most
+        ``(5 + 2 * num_random_blocks) * block_size`` tokens (704 for ``google/bigbird-roberta-base``),
+        so Hugging Face silently changes the whole model to ``original_full`` when it sees such an
+        input and **never changes it back**: one short window would turn every later 4096-token
+        window into dense attention. Here the choice is made per call from the (padded) length.
+        Short windows (for example the 512-token windows of a sliding-window baseline) therefore
+        use dense attention and long ones use block-sparse attention, in any order.
+        """
+        config = self.encoder.config
+        if config.attention_type != "block_sparse":
+            return  # the user asked for dense attention everywhere
+        threshold = (5 + 2 * config.num_random_blocks) * config.block_size
+        wanted = "block_sparse" if seq_length > threshold else "original_full"
+        if self.encoder.attention_type != wanted:
+            self.encoder.set_attention_type(wanted)
 
     # ------------------------------------------------------------------ construction
 

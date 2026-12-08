@@ -133,7 +133,13 @@ def test_every_shipped_eval_and_build_config_loads_and_samples_by_question():
 
     # Group C reads the ViQuAD-Long test set with a seeded sample of whole questions and
     # resamples whole articles for the confidence intervals.
-    for name in ("c_window_ablation", "c_retrieval", "c_long_encoder", "latency"):
+    for name in (
+        "c_window_ablation",
+        "c_retrieval",
+        "c_long_encoder",
+        "c_long_encoder_sparse",
+        "latency",
+    ):
         config = load_config(configs / "eval" / f"{name}.yaml", EvalConfig)
         long_source = next(s for s in config.data.test if s.dataset == "jsonl")
         assert long_source.max_questions and long_source.sample_seed == 42, name
@@ -147,3 +153,40 @@ def test_every_shipped_eval_and_build_config_loads_and_samples_by_question():
         assert build.sample_allocation in ("proportional", "equal")
     test_build = load_config(configs / "build_viquad_long.yaml", LongBuildConfig)
     assert test_build.max_questions == 600 and test_build.source.split == "test"
+
+
+def test_sparse_encoder_configs_mirror_the_mmbert_run_and_stay_within_4096_tokens():
+    from pathlib import Path
+
+    configs = Path(__file__).resolve().parents[1] / "configs"
+    reference = load_config(configs / "train" / "vlogqa_mmbert_long4096.yaml", ExperimentConfig)
+    for name in ("vlogqa_longformer4096", "vlogqa_bigbird4096", "vlogqa_phobert_longformer4096"):
+        config = load_config(configs / "train" / f"{name}.yaml", ExperimentConfig)
+        # same data, windows, schedule, batch and seed: only the encoder (and its learning rate) differs
+        assert config.data == reference.data, name
+        assert config.features == reference.features, name
+        assert config.run.seed == reference.run.seed, name
+        t, r = config.training, reference.training
+        assert (t.epochs, t.batch_size, t.grad_accum_steps) == (
+            r.epochs,
+            r.batch_size,
+            r.grad_accum_steps,
+        )
+        assert t.gradient_checkpointing and config.features.max_length == 4096
+        assert config.use_no_answer is False
+    # global attention on the question: Longformer only (BigBird has no per-token global mask)
+    longformer = load_config(configs / "train" / "vlogqa_longformer4096.yaml", ExperimentConfig)
+    bigbird = load_config(configs / "train" / "vlogqa_bigbird4096.yaml", ExperimentConfig)
+    assert (
+        longformer.model.global_attention_on_question
+        and not bigbird.model.global_attention_on_question
+    )
+
+    # the sparse eval config is the long-encoder one without the 8192-token strategy
+    dense = load_config(configs / "eval" / "c_long_encoder.yaml", EvalConfig)
+    sparse = load_config(configs / "eval" / "c_long_encoder_sparse.yaml", EvalConfig)
+    assert [s.name for s in dense.strategies if s.name != "full_8192"] == [
+        s.name for s in sparse.strategies
+    ]
+    assert dense.data == sparse.data and dense.options == sparse.options
+    assert max(s.max_length for s in sparse.strategies) == 4096

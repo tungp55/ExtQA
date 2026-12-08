@@ -120,6 +120,9 @@ class LongDocQAPipeline:
                 f"at most {model.max_sequence_length} tokens"
             )
 
+        if global_attention_on_question:
+            model.require_global_attention()
+
         self.model = model
         self.encoder = encoder
         self.strategy = strategy
@@ -127,9 +130,12 @@ class LongDocQAPipeline:
         self.autocast_dtype = autocast_dtype
         self.forward_batch_size = forward_batch_size
         self.decoder = SpanDecoder(decoding.max_answer_length, decoding.n_best)
+        # Dense encoders take any length (multiple 1). Longformer / BigBird need a multiple of the
+        # attention window / block size; logits are cut back to each window's true length below, so
+        # the extra padding never reaches the decoder or the offsets.
         self.collator = QACollator(
             encoder.pad_token_id,
-            pad_to_multiple_of=1,
+            pad_to_multiple_of=model.length_multiple,
             global_attention_on_question=global_attention_on_question,
         )
 

@@ -1,0 +1,40 @@
+# Sparse-attention long encoders (XLM-R Longformer, PhoBERT Longformer, BigBird; 4096 positions): read the whole
+# document at once vs windows vs retrieval, on the same questions and the same protocol as c_long_encoder.yaml
+# (group C v2: 100 whole ViQuAD-Long questions x 12 variants, VlogQA test, bootstrap by title, latency mode).
+# Same strategies as c_long_encoder.yaml except full_8192: Longformer and BigBird have 4096 position
+# embeddings (4098 with the two RoBERTa padding slots), so a longer window is impossible. "full_4096" is the longest
+# single window; a longer document is read as 4096-token windows with 256 tokens of overlap, like for mmBERT.
+# Use a checkpoint trained with configs/train/vlogqa_longformer4096.yaml / vlogqa_bigbird4096.yaml /
+# vlogqa_phobert_longformer4096.yaml.
+# Run: python scripts/evaluate.py --config configs/eval/c_long_encoder_sparse.yaml --ckpt <run>/export \
+#          --set run.name=c_long_encoder__<model>_v2
+run:
+  name: c_long_encoder_sparse
+  output_root: runs
+  seed: 42
+
+data:
+  # max_questions: 100 whole questions (x 12 variants = 1,200 contexts), drawn across titles (seeded).
+  # The same seed gives the same questions for every checkpoint, so models are compared on equal data.
+  test:
+    - {dataset: jsonl, split: test, path: viquad_long/viquad_long_test.jsonl, label: viquad-long, max_questions: 100, sample_seed: 42}
+    - {dataset: vlogqa-v1, split: test, answerable_only: true, label: vlogqa-test}
+
+strategies:
+  - {name: windows_512_128,   kind: sliding_window, max_length: 512, stride: 128}
+  - {name: bm25_top3_512,     kind: retrieve, retriever: bm25, top_k: 3, max_length: 512, stride: 128}
+  - {name: full_2048,         kind: full, max_length: 2048, stride: 256}
+  - {name: full_4096,         kind: full, max_length: 4096, stride: 256}
+
+baseline: windows_512_128
+
+decoding: {max_answer_length: 64, n_best: 20}
+
+options:
+  latency_mode: true
+  warmup_examples: 3
+  forward_batch_size: 2              # long windows: keep the batch small
+  bootstrap_samples: 1000
+  bootstrap_by: title
+  null_threshold: null
+  breakdown_by: ["target_tokens", "answer_position", "target_tokens|answer_position"]

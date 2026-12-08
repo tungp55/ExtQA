@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -179,8 +180,13 @@ def run(
         seed=config.run.seed,
     )
     dataset = QAFeatureDataset(builder.build_train_features(train_examples))
+    if config.model.global_attention_on_question:
+        model.require_global_attention()  # fail now, not at the first dev evaluation
+    # Batches are padded to a multiple of 8 (tensor cores) and of the Longformer window / BigBird block.
     collator = QACollator(
-        encoder.pad_token_id, global_attention_on_question=config.model.global_attention_on_question
+        encoder.pad_token_id,
+        pad_to_multiple_of=math.lcm(8, model.length_multiple),
+        global_attention_on_question=config.model.global_attention_on_question,
     )
 
     # ---- trainer ---------------------------------------------------------

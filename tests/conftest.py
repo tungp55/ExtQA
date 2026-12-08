@@ -20,7 +20,13 @@ from tokenizers import (
     processors,
     trainers,
 )
-from transformers import BertConfig, PreTrainedTokenizerFast, RobertaConfig
+from transformers import (
+    BertConfig,
+    BigBirdConfig,
+    LongformerConfig,
+    PreTrainedTokenizerFast,
+    RobertaConfig,
+)
 
 from extqa.data.datasets import Answer, QAExample
 from extqa.data.phobert_adapter import PhobertWindowEncoder, WhitespaceSegmenter
@@ -178,6 +184,39 @@ def make_tiny_model():
                 type_vocab_size=2,
                 pad_token_id=tokenizer.pad_token_id,
                 hidden_dropout_prob=0.0,  # deterministic runs make resume tests exact
+                attention_probs_dropout_prob=0.0,
+            )
+        elif kind == "longformer":
+            # sliding window of 16 tokens: inputs must be a multiple of 16
+            config = LongformerConfig(
+                vocab_size=len(tokenizer),
+                hidden_size=32,
+                num_hidden_layers=2,
+                num_attention_heads=2,
+                intermediate_size=64,
+                max_position_embeddings=max_positions + 2,
+                attention_window=[16, 16],
+                type_vocab_size=1,
+                pad_token_id=tokenizer.pad_token_id,
+                hidden_dropout_prob=0.0,
+                attention_probs_dropout_prob=0.0,
+            )
+        elif kind == "bigbird":
+            # blocks of 8 tokens, 1 random block: block-sparse attention needs inputs longer than
+            # (5 + 2 * 1) * 8 = 56 tokens and a multiple of 8 (shorter ones use dense attention)
+            config = BigBirdConfig(
+                vocab_size=len(tokenizer),
+                hidden_size=32,
+                num_hidden_layers=2,
+                num_attention_heads=2,
+                intermediate_size=64,
+                max_position_embeddings=max_positions,
+                attention_type="block_sparse",
+                block_size=8,
+                num_random_blocks=1,
+                type_vocab_size=2,
+                pad_token_id=tokenizer.pad_token_id,
+                hidden_dropout_prob=0.0,
                 attention_probs_dropout_prob=0.0,
             )
         else:
