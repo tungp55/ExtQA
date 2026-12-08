@@ -645,6 +645,19 @@ def load_cells(run_dir: Path) -> list[dict[str, Any]]:
             cells.append(json.loads(path.read_text(encoding="utf-8")))
         except json.JSONDecodeError:
             continue
+
+    # Keep the order of the configuration (models, datasets, strategies) when results.json has it.
+    summary = Path(run_dir) / "results.json"
+    if summary.exists():
+        try:
+            order = [
+                (c["model"], c["dataset"], c["strategy"])
+                for c in json.loads(summary.read_text(encoding="utf-8")).get("cells", [])
+            ]
+        except (json.JSONDecodeError, KeyError):
+            order = []
+        position = {key: index for index, key in enumerate(order)}
+        cells.sort(key=lambda c: position.get((c["model"], c["dataset"], c["strategy"]), len(position)))
     return cells
 
 

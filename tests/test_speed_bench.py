@@ -491,3 +491,17 @@ def test_summarize_script_merges_runs_of_one_label(tmp_path):
     assert module.main(["--run", f"L4={tmp_path / 'run1'}", "--run", f"L4={tmp_path / 'run2'}", "--out", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "## d1" in text and "## d2" in text and "NVIDIA L4 | bf16" in text
+
+
+def test_load_cells_follows_the_order_of_results_json(tmp_path):
+    from extqa.evaluation.speed_bench import load_cells
+
+    (tmp_path / "cells").mkdir()
+    for name in ("a", "b", "c"):  # alphabetical file order: a, b, c
+        (tmp_path / "cells" / f"{name}.json").write_text(
+            json.dumps(fake_cell(name.upper(), "d", "sliding", 10.0)), encoding="utf-8"
+        )
+    assert [c["model"] for c in load_cells(tmp_path)] == ["A", "B", "C"]
+    order = [fake_cell(m, "d", "sliding", 10.0) for m in ("C", "A")]  # config order: C, A (B unknown)
+    (tmp_path / "results.json").write_text(json.dumps({"cells": order}), encoding="utf-8")
+    assert [c["model"] for c in load_cells(tmp_path)] == ["C", "A", "B"]

@@ -227,6 +227,27 @@ python scripts/summarize_speed.py --run L4=runs/<speed_all_l4> --run T4=runs/<sp
 * Độ trễ ở đây gồm cả phần CPU (tokenizer, BM25, PyVi, giải mã), nên phụ thuộc số CPU của máy: VM Colab T4 chỉ có 2 vCPU, L4 có 12. T4 chỉ là **đại diện thô** cho laptop RTX 4060 8 GB
   (kiến trúc, băng thông bộ nhớ và số CPU đều khác), không thay thế được một lần đo trên chính laptop đó.
 
+Kết quả đã đo (2026-12-09, mã `b1ebfef`, 200 câu `vlogqa-test` có đáp án; F1 tính trên đúng 200 câu này nên không trùng số trên toàn tập test; P50 / P95 là mili giây một câu, "Q/s" = 1000 / thời gian trung bình
+một câu, VRAM = đỉnh khi xử lý từng câu, đã gồm trọng số; L4 bf16 với 12 CPU, T4 fp16 với 2 CPU; không ô nào hết bộ nhớ):
+
+| Mô hình (fine-tune trên VlogQA) | Chiến lược | F1 | L4 P50 / P95 | L4 Q/s | L4 VRAM GB | T4 P50 / P95 | T4 Q/s |
+|---|---|---|---|---|---|---|---|
+| XLM-R base | truncation | 40,5 | 19 / 39 | 45,4 | 0,55 | 19 / 40 | 45,7 |
+| XLM-R base | sliding 512/128 | 76,2 | 32 / 101 | 24,3 | 0,67 | 55 / 165 | 13,6 |
+| XLM-R base | bm25_top3 | 72,8 | 33 / 86 | 24,8 | 0,57 | 43 / 102 | 19,7 |
+| PhoBERT (PyVi) | sliding 256/64 | 76,1 | 56 / 188 | 13,6 | 0,41 | 80 / 243 | 9,9 |
+| mmBERT-4096 | windows 512/128 | 72,0 | 50 / 198 | 13,5 | 0,77 | 114 / 376 | 6,8 |
+| mmBERT-4096 | full_4096 | 79,5 | 44 / 235 | 10,7 | 0,88 | 115 / 546 | 4,5 |
+| mmBERT-4096 | full_8192 | 79,3 | 45 / 341 | 11,7 | 1,60 | 118 / 792 | 4,7 |
+| XLM-R Longformer | full_4096 | 72,2 | 117 / 411 | 5,7 | 1,21 | 144 / 530 | 4,4 |
+| PhoBERT-Longformer (PyVi) | full_4096 | 72,3 | 101 / 345 | 7,0 | 0,70 | 138 / 458 | 5,3 |
+| BigBird (tiếng Anh) | full_4096 | 29,6 | 221 / 670 | 4,0 | 0,96 | 325 / 978 | 2,7 |
+
+Bảng đầy đủ (mọi mô hình x chiến lược x 3 tập, hai GPU cạnh nhau, có thông lượng theo lô và phần PyVi) nằm ở `runs/*speed_*` (đã archive) và dựng bằng `scripts/summarize_speed.py`. Ba điều cần nhớ khi đọc:
+(1) độ trễ gồm cả phần CPU, nên T4 (2 CPU) chậm hơn L4 mà không chỉ do GPU: trung vị tỉ lệ T4/L4 theo thời gian trung bình là 1,33 trên VlogQA (khoảng 1,8 đến 2,5 cho encoder dày đọc nhiều cửa sổ, 1,3 đến 1,5 cho Longformer/BigBird, gần 1 cho `truncation`);
+(2) phân phối độ trễ lệch phải vì độ dài transcript rất khác nhau, nên P95 gấp 1,6 đến 7,6 lần P50 (trung vị 3 lần, trên L4) và Q/s (theo trung bình) thấp hơn 1000 / P50;
+(3) T4 chỉ là đại diện thô của RTX 4060 laptop.
+
 ### Hàng đợi và chạy nền
 
 ```bash
